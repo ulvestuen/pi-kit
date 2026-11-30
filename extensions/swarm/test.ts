@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { LineSplitter } from "./driver.ts";
-import { nativeWorker } from "./native.ts";
+import { nativeWorker, validateNativeModel } from "./native.ts";
 import { formatUnread, parseMentions, Router, validName, type AgentHandle } from "./router.ts";
 import { startServer, type ServerApi } from "./server.ts";
 import { Mutex, readJsonl, SwarmStore } from "./store.ts";
@@ -369,6 +369,26 @@ describe("server", () => {
     });
     assert.deepEqual(events.slice(0, 2), ["snapshot", "board"]);
   });
+});
+
+describe("validateNativeModel (Codex effort)", () => {
+  for (const model of ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-5.4", "gpt-5.4-mini"]) {
+    for (const effort of ["low", "medium", "high", "xhigh"]) {
+      it(`accepts ${effort} for ${model}`, () => {
+        assert.doesNotThrow(() => validateNativeModel("codex", model, effort));
+      });
+    }
+  }
+
+  it("rejects max for gpt-6.2-sol", () => {
+    assert.throws(() => validateNativeModel("codex", "gpt-6.2-sol", "max"), /Swarm cannot use codex effort max/);
+  });
+
+  for (const model of ["gpt-9-unknown", "gpt-6.1-terra-healthcare", "gpt-6.2-sol-healthcare"]) {
+    it(`rejects explicit effort for ${model}`, () => {
+      assert.throws(() => validateNativeModel("codex", model, "medium"), /Swarm cannot use codex effort medium/);
+    });
+  }
 });
 
 describe("native swarm", { skip: process.platform === "win32" }, () => {
