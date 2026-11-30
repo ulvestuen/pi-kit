@@ -7,9 +7,7 @@ export const REQUIREMENTS = [
   ["a3", []],
   ["decisions (jev)", ["TYPESAFE_API_KEY"]],
   ["decisions (openai)", ["OPENAI_API_KEY"]],
-  ["exa-search", ["EXA_API_KEY"]],
   ["hansei", []],
-  ["kagi-search", ["KAGI_API_KEY"]],
   ["ship", []],
   ["tldraw-offline", []],
 ];

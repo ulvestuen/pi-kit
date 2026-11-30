@@ -12,11 +12,11 @@ const doctor = fileURLToPath(new URL("./doctor.mjs", import.meta.url));
 
 test("doctor reports configured and missing variables without exposing values", () => {
   const output = renderHealthCheck({
-    EXA_API_KEY: "do-not-print-me",
+    OPENAI_API_KEY: "do-not-print-me",
   });
 
-  assert.match(output, /exa-search\s+\| EXA_API_KEY\s+\| ready/);
-  assert.match(output, /kagi-search\s+\| KAGI_API_KEY\s+\| missing KAGI_API_KEY/);
+  assert.match(output, /decisions \(openai\)\s+\| OPENAI_API_KEY\s+\| ready/);
+  assert.match(output, /decisions \(jev\)\s+\| TYPESAFE_API_KEY\s+\| missing TYPESAFE_API_KEY/);
   assert.match(output, /tldraw-offline\s+\| —\s+\| ready/);
   assert.doesNotMatch(output, /do-not-print-me/);
 });
@@ -50,7 +50,7 @@ test("doctor prints its table when invoked from a path containing spaces", async
     const result = await runNode(copiedDoctor);
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /^Skill\s+\| Required environment\s+\| Status/m);
-    assert.match(result.stdout, /exa-search/);
+    assert.match(result.stdout, /tldraw-offline/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
