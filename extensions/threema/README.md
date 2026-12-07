@@ -61,7 +61,7 @@ Pin with `git:github.com/ulvestuen/pi-kit@<tag-or-commit>`. To try a checkout
 without installation, run:
 
 ```sh
-pi -e /absolute/path/to/pi-kit/threema/index.ts
+pi -e /absolute/path/to/pi-kit/extensions/threema/index.ts
 ```
 
 ## Configuration
@@ -70,7 +70,7 @@ Copy `threema.example.json` to the private default location and restrict it:
 
 ```sh
 mkdir -p ~/.pi/agent/extensions/pi-threema
-cp /absolute/path/to/threema/threema.example.json \
+cp /absolute/path/to/pi-kit/extensions/threema/threema.example.json \
   ~/.pi/agent/extensions/pi-threema/threema.json
 chmod 600 ~/.pi/agent/extensions/pi-threema/threema.json
 ```
@@ -109,6 +109,11 @@ Basic mode:
 | `privateKey` | E2E | 64 hex characters for local encryption and decryption |
 | `allowedSenders` | no | E2E sender IDs; defaults to `recipientId` |
 | `webhookPort` | no | E2E HTTP port; defaults to `7633` |
+
+To create a new E2E key pair, run `node extensions/threema/generate-keys.js`
+from the repository root. It prints an X25519 public and secret key in hex:
+register the public key with the Gateway and put the secret key in
+`privateKey`. Do not paste the output into logs or shared chats.
 
 Recipient public keys are fetched from `/pubkeys/<recipientId>` and cached in
 memory; do not put them in config.
