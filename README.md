@@ -2,58 +2,23 @@
 
 This repository contains pi-related integrations and skills.
 
-See [`ROADMAP.md`](./ROADMAP.md) for the project direction: keeping every
-skill, process, and piece of tooling simple and visually understandable.
-
 ```text
 Pi agent
 ├─ skills/       A3 problem solving · ship · hansei · search · issue trackers · canvas
 ├─ prompts/      /a3 · /hansei · /ship
-├─ extensions/   swarm → /swarm coordinator + @mention board + local web UI
-└─ threema/      extension → send + receive messages
+└─ extensions/   swarm  → /swarm coordinator + @mention board + local web UI
+                 threema → send + receive messages
 ```
 
-## Opt into the coding baseline
-
-[`CODING.md`](./CODING.md) is a short reusable policy for investigating,
-implementing, and verifying coding tasks. [`AGENTS.md`](./AGENTS.md) adds facts
-and check commands for working on pi-kit itself. Neither is installed into
-your personal configuration by `pi install`; no companion skill is required.
-
-To use the baseline in every project on the machine where you run Pi:
-
-1. Review `CODING.md` and your existing global instructions. Pi's agent
-   directory defaults to `~/.pi/agent/`, or `PI_CODING_AGENT_DIR` when set.
-2. Merge the policy text once into the active context file there, normally
-   `AGENTS.md`, preserving existing instructions and resolving contradictions.
-   Pi selects the first existing file per directory in this order:
-   `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`.
-   Edit the active file instead of creating one that shadows existing rules.
-   If none exists, create `AGENTS.md`. Copy the policy text, not just a link,
-   so it is included at startup rather than requiring a later file read.
-3. Keep project architecture and exact verification commands in each project's
-   own context file. Do not copy pi-kit's commands into unrelated projects.
-4. Start a fresh `pi --verbose` session and check that the startup header lists
-   the intended instruction files. Use `/reload` after later edits. For deeper
-   inspection after a turn, `/debug` saves session messages in the agent
-   directory's `pi-debug.log`; keep that file private and inspect its system
-   messages for the policy. Do not use `/share` for this check.
-
-Use context instructions rather than replacing `SYSTEM.md`: replacement
-prompts bypass Pi's normal base/tool guidance. No model setting or global file
-is changed by this repository. To opt out, remove only the policy section you
-added, preserve your other instructions, and reload or start a fresh session.
-See Pi's [configuration](https://pi.dev/docs/latest/configuration) and
-[terminal usage](https://pi.dev/docs/latest/usage) documentation.
-
-### Opt into the long-running work rules
+## Opt into the long-running work rules
 
 [`context/AGENTS.global.md`](./context/AGENTS.global.md) holds short global
 rules for long-running work: keep going through multi-item work without
 waiting for "continue", stop and ask on usage limits or paid credits, and send
-Threema updates only when the `threema_send` tool is available. Like
-`CODING.md`, it is opt-in and never installed by `pi install`. To use it with
-no other global instructions, link it as the active context file:
+Threema updates only when the `threema_send` tool is available. It is opt-in
+and never installed by `pi install`. [`AGENTS.md`](./AGENTS.md) only adds facts
+and check commands for working on pi-kit itself. To use the global rules with
+no other global instructions, link the file as the active context file:
 
 ```sh
 ln -s "$PWD/context/AGENTS.global.md" ~/.pi/agent/AGENTS.md
@@ -62,16 +27,6 @@ ln -s "$PWD/context/AGENTS.global.md" ~/.pi/agent/AGENTS.md
 If you already have a global `AGENTS.md`, merge the text instead. Pi reads
 through the symlink at startup, so edits in this repository take effect in new
 sessions or after `/reload`.
-
-### Check whether it helps
-
-Compare a reproducible bug fix, a small feature following an existing pattern,
-and a review with a known defect. Use fresh sessions and separate disposable
-checkouts from the same starting state. Keep the provider/model and thinking
-level fixed between the current setup and the revised one; change one thing
-at a time. Record accepted behavior, defects, corrective prompts, elapsed time,
-and reported usage/cost. Keep session traces local and repeat surprising results.
-Fixture tests verify the harness contracts, not real-model coding quality.
 
 ## Verification
 
@@ -97,7 +52,7 @@ node skills/doctor.mjs
 
 The extensions target Pi **1.1.0+** using the `@earendil-works` SDK packages.
 
-- [`threema/`](./threema/) – Threema integration for pi
+- [`extensions/threema/`](./extensions/threema/) – Threema integration for pi
 - [`extensions/swarm/`](./extensions/swarm/) – `/swarm <goal>` coordinates headless Pi, Claude Code, Codex, and Antigravity CLI workers on an `@mention` board. Native workers [auto-approve tools and run without Swarm isolation](./extensions/swarm/#mixed-swarms).
 
 ### Prompt aliases
@@ -133,4 +88,4 @@ no runtime dependencies.
 ## Documentation
 
 For installation, configuration, usage, and troubleshooting of the Threema
-integration, see [`threema/README.md`](./threema/README.md).
+integration, see [`extensions/threema/README.md`](./extensions/threema/README.md).

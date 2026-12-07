@@ -1,7 +1,7 @@
 # Working in pi-kit
 
-Read [CODING.md](./CODING.md) for the shared coding baseline. This file adds
-repository facts; it is not installed as global policy by the Pi package.
+This file adds repository facts; it is not installed as global policy by the
+Pi package.
 `context/AGENTS.global.md` is an opt-in global rules file for long-running
 work; users link or merge it themselves (see README), and the package never
 installs it.
@@ -11,8 +11,9 @@ installs it.
 - This is a native-ESM npm workspace, targeting Node.js 22.19+ and Pi 1.1.0+
   (`@earendil-works` packages). Use the lockfile; do not substitute old 0.x SDK
   examples or change dependencies without a reason.
-- `threema/` owns messaging, configuration, encryption, and the inbound webhook.
-  Do not send real messages or use production credentials for tests.
+- `extensions/threema/` owns messaging, configuration, encryption, and the
+  inbound webhook. Do not send real messages or use production credentials
+  for tests.
 - `skills/` contains independently usable skills and small Node scripts. Keep
   skill scripts dependency-free and follow `skills/TEMPLATE.md` when adding one.
 - Match the nearest existing module and test. There is no build step, generated
@@ -31,7 +32,7 @@ git diff --check
 ```
 
 For focused iteration use `node --test skills/<name>/<test-file>.mjs`
-or `npm test -w threema`. Run the full suite after code changes.
+or `npm test -w pi-threema`. Run the full suite after code changes.
 `npm run verify` is an alias for `npm test`, not an extra check.
 Tests use temporary data and fixture providers; they do not require live
 service credentials.
