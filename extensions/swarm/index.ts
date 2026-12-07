@@ -1,6 +1,6 @@
 // /swarm: turn this session into the coordinator of headless workers that collaborate on a shared append-only board.
 // Workers wake only on @mentions; a 127.0.0.1 web page shows the roster, the board,
-// and each worker's transcript, and lets the human post. See a3/swarm.md and README.md.
+// and each worker's transcript, and lets the human post. See README.md.
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels, StringEnum } from "@earendil-works/pi-ai";

@@ -12,8 +12,7 @@ facts and checks.
   any later session can resume from it rather than from chat history.
 - Do not end your turn while work you started is still running, such as CI
   runs or deploys. Keep waiting (for example, `gh run watch`) instead of
-  posting a progress update and stopping. For pair runs, check the status in
-  the Swarm browser; setup awaiting the user's Start is not a running job.
+  posting a progress update and stopping.
 - Stop and hand back only when every item is done, on a blocker you cannot
   resolve, or on a decision only the user can make. Say which one it is.
 
