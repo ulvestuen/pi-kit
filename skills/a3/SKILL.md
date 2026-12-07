@@ -1,6 +1,6 @@
 ---
 name: a3
-description: Works a problem, bug, or improvement as an A3 report — the one-page PDCA record from Toyota (Sobek & Smalley) — kept as Markdown in the repo and rendered as an HTML sheet. Use for multi-step or uncertain work, recurring or production bugs, or when the user asks for an A3, PDCA, root cause, or a resumable iterative loop. Skip for trivial one-step tasks.
+description: Works one problem as an A3 report — the one-page PDCA record from Toyota (Sobek & Smalley) — kept as Markdown in the repo and rendered as an HTML sheet. Use when there is an observed gap between current and target condition whose cause is unknown (a recurring or production bug, an incident, a metric that is off), or when the user asks for an A3, PDCA, or root cause. Not for roadmaps, feature lists, reviews, or swarm/pair coordination; track those in a plan file.
 ---
 
 # A3
@@ -18,6 +18,17 @@ find the cause, test each change as a hypothesis, and record what you learned.
 The source of truth is `a3/<slug>.md` in the target repo; agents edit it and
 people read the rendered two-column sheet. `{baseDir}/a3.mjs` needs Node.js 22+
 and has no dependencies.
+
+## When to use it
+
+One A3 is one problem: a measurable gap ("songs are silent", "nightly ingest
+stalls", "p95 is 4 s, target 1 s") whose cause you do not yet know. If the
+work is a list of items to deliver, a roadmap, a review, or coordination of
+workers, keep it in a plain plan file (e.g. `PLAN.md`) instead; open an A3 only
+for an item that turns into a real problem. A countermeasure is a hypothesis
+that can be refuted, not a task: "ship X" is a plan step, "if we cache Y,
+p95 drops below 1 s" is a countermeasure. Lint warns past 150 lines or 5
+countermeasures; that usually means the A3 has become a work log.
 
 ## Commands
 

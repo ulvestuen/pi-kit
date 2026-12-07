@@ -154,6 +154,10 @@ const hasEvidence = (text) => /`[^`\n]+`|\]\(|https?:\/\/|^[ \t]*>/m.test(text);
 
 // ---------- lint ----------
 
+// An A3 is one problem on one page. Past these sizes it is usually a work log or roadmap.
+export const MAX_LINES = 150;
+export const MAX_COUNTERMEASURES = 5;
+
 export function lintA3(input) {
   const a3 = typeof input === "string" ? parseA3(input) : input;
   const errors = [];
@@ -180,6 +184,16 @@ export function lintA3(input) {
     }
     if (isEmpty(cm.fields.Addresses)) warnings.push(`${label}: no Addresses (which root cause does it target?)`);
     if (cms.findIndex((other) => other.title === cm.title) !== i) errors.push(`${label}: duplicate title`);
+  }
+
+  if (typeof input === "string") {
+    const lines = input.replace(/<!--[\s\S]*?-->/g, "").split("\n").length;
+    if (lines > MAX_LINES) {
+      warnings.push(`${lines} lines (> ${MAX_LINES}): an A3 fits on one page; move progress logs to a plan file and split unrelated problems`);
+    }
+  }
+  if (cms.length > MAX_COUNTERMEASURES) {
+    warnings.push(`${cms.length} countermeasures (> ${MAX_COUNTERMEASURES}): looks like a work list; keep hypotheses for one problem, track tasks in a plan file`);
   }
 
   // No countermeasure without understanding: analysis is mandatory once one is proposed.

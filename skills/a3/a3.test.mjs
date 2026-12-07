@@ -56,6 +56,18 @@ describe("a3 lint", () => {
     assert.deepEqual(lintA3(a3()), { errors: [], warnings: [] });
   });
 
+  it("warns when an A3 grows into a work log: too long or too many countermeasures", () => {
+    const cm = (n) => `### C${n}: step ${n}\n- Addresses: x\n- Prediction: y\n- Check: z\n- Result: pending\n`;
+    const many = a3().replace(/### C1:[\s\S]*?- Result: pending\n/, [1, 2, 3, 4, 5, 6].map(cm).join("\n"));
+    const { errors, warnings } = lintA3(many);
+    assert.deepEqual(errors, []);
+    assert.ok(warnings.some((w) => /6 countermeasures \(> 5\)/.test(w)));
+    const long = a3().replace("## Follow-up", `${"log line\n".repeat(150)}\n## Follow-up`);
+    assert.ok(lintA3(long).warnings.some((w) => /lines \(> 150\): an A3 fits on one page/.test(w)));
+    const commented = a3().replace("## Follow-up", `<!--\n${"hint\n".repeat(150)}-->\n## Follow-up`);
+    assert.deepEqual(lintA3(commented).warnings, []);
+  });
+
   it("requires a prediction, a check, and a known result on every countermeasure", () => {
     const text = a3().replace(/- Prediction:.*\n/, "").replace("Result: pending", "Result: maybe");
     const { errors } = lintA3(text);

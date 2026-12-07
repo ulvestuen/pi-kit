@@ -5,11 +5,13 @@ facts and checks.
 
 ## Keep going on multi-item work
 
-- When the user asks for several items (a roadmap, an A3 plan, a list of
+- When the user asks for several items (a roadmap, a plan, a list of
   issues), work through all of them. After one item is finished, verified, and
   shipped where shipping was asked for, start the next item without asking.
-- Keep progress in the A3 or plan file in the repository (`a3/<slug>.md`), so
-  any later session can resume from it rather than from chat history.
+- Keep progress in a plain plan file in the repository (`PLAN.md`, or the
+  roadmap file the project already has), so any later session can resume from
+  it rather than from chat history. Do not use an A3 as a progress log; open an
+  A3 only for a single problem with an unknown cause.
 - Do not end your turn while work you started is still running, such as CI
   runs or deploys. Keep waiting (for example, `gh run watch`) instead of
   posting a progress update and stopping.
@@ -32,5 +34,5 @@ facts and checks.
   waiting for a reply.
 - Also send one when you stop for a limit, blocker, or decision, saying what
   you need from the user.
-- If no `threema_send` tool is available, send nothing; the A3 or plan file is
+- If no `threema_send` tool is available, send nothing; the plan file is
   the record.
