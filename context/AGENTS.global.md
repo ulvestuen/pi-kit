@@ -10,8 +10,7 @@ facts and checks.
   shipped where shipping was asked for, start the next item without asking.
 - Keep progress in a plain plan file in the repository (`PLAN.md`, or the
   roadmap file the project already has), so any later session can resume from
-  it rather than from chat history. Do not use an A3 as a progress log; open an
-  A3 only for a single problem with an unknown cause.
+  it rather than from chat history.
 - Do not end your turn while work you started is still running, such as CI
   runs or deploys. Keep waiting (for example, `gh run watch`) instead of
   posting a progress update and stopping.

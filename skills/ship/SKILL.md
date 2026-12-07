@@ -10,7 +10,7 @@ flowchart LR
     push["Commit + push<br/>(approved)"] --> ci["ship.mjs ci<br/>runs for that SHA"]
     ci -- "✗ failed step + log" --> fix["Diagnose root cause<br/>fix, new commit"] --> push
     ci -- "✓ all green" --> live["ship.mjs verify<br/>live URL / logs"]
-    live --> record["Evidence → A3 Follow-up<br/>or final report"]
+    live --> record["Evidence → final report"]
 ```
 
 "Pushed" and "CI green" are not the goal; the user-visible effect in the
@@ -82,9 +82,8 @@ and prints the failing jobs, steps, and the log lines leading to `##[error]`.
    after the deploy time (`cloudwatch-logs`), and the UI in a
    browser when the change is visual. If it fails but CI was green, check the
    cache headers in the output and the deployed version before concluding.
-5. **Record:** with an active A3, put the run URL, SHA, verify output, and log
-   evidence in the countermeasure's `Result`, then tick goals only if met.
-   Otherwise report the same evidence to the user.
+5. **Record:** report the run URL, SHA, verify output, and log evidence to the
+   user (and in the project's plan file, if one tracks this work).
 6. **Finish clean (shipping requests):** after fixes, verification, and
    recording evidence, remove remaining agent-created temporary artifacts. Run
    `git status --porcelain=v1 --untracked-files=all`; empty output is the clean

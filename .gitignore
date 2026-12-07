@@ -3,7 +3,6 @@
 *.pem
 *.der
 threema.json
-pdca.json
 exa.json
 kagi.json
 

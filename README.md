@@ -4,8 +4,8 @@ This repository contains pi-related integrations and skills.
 
 ```text
 Pi agent
-├─ skills/       A3 problem solving · ship · hansei · search · issue trackers · canvas
-├─ prompts/      /a3 · /hansei · /ship
+├─ skills/       ship · hansei · search · issue trackers · canvas
+├─ prompts/      /hansei · /ship
 └─ extensions/   swarm  → /swarm coordinator + @mention board + local web UI
                  threema → send + receive messages
 ```
@@ -57,8 +57,7 @@ The extensions target Pi **1.1.0+** using the `@earendil-works` SDK packages.
 
 ### Prompt aliases
 
-Thin aliases under [`prompts/`](./prompts/) provide `/a3`, `/hansei`, and
-`/ship`. Pass a task or request after the command. Bare `/ship` ships the
+Thin aliases under [`prompts/`](./prompts/) provide `/hansei` and `/ship`. Pass a task or request after the command. Bare `/ship` ships the
 agent's complete current change, including relevant new files, excludes and
 cleans up agent-created temporary files, and verifies a clean working tree.
 Dotenv files (`.env` and variants), credential files, private keys, and other
@@ -74,7 +73,6 @@ Run `/reload` after updating templates in an active session.
 Plain skills under [`skills/`](./skills/) — each is a `SKILL.md` plus, where
 useful, a zero-dependency Node script the agent runs from the shell:
 
-- [`skills/a3/`](./skills/a3/) – work problems as A3 reports (PDCA on one page): Markdown source in the target repo, `a3.mjs new|lint|status|render` for discipline checks, resumable next steps, and a printable two-column HTML sheet
 - [`skills/hansei/`](./skills/hansei/) – reflect on your own agent sessions: counts nudges, rubber-stamp approvals, corrections, repeats, tool errors, and cost per project from local Pi session logs, and compares before vs after a workflow change (`hansei.mjs`, read-only, redacted output)
 - [`skills/cloudwatch-logs/`](./skills/cloudwatch-logs/) – look up AWS CloudWatch Logs and run Logs Insights queries directly with an installed, pre-authenticated AWS CLI; no additional credentials or scripts
 - [`skills/ship/`](./skills/ship/) – push, wait for every GitHub Actions run on the commit, diagnose failures from the lines before `##[error]`, and verify the deployed effect at the live URL (`ship.mjs ci|verify`, needs an authenticated `gh` CLI)

@@ -4,7 +4,6 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export const REQUIREMENTS = [
-  ["a3", []],
   ["decisions (jev)", ["TYPESAFE_API_KEY"]],
   ["decisions (openai)", ["OPENAI_API_KEY"]],
   ["hansei", []],

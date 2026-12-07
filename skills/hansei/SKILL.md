@@ -51,8 +51,8 @@ trends with the same tool; do not treat a single number as precise.
    a change to a skill, a new script, or a habit. Write a prediction with the
    metric it should move, e.g. "nudges per 100 prompts in quizzly drop from 11
    to below 5 over the next 3 weeks".
-4. If the `a3` skill is available, record it as an A3 with the hansei numbers in
-   *Current condition* and the `--split` check as the countermeasure's *Check*.
+4. Record the baseline numbers, the prediction, and the `--split` date where
+   the change lives (commit message or the project's plan file).
 5. Make the change only with the user's approval. When enough new sessions
    exist, run `--split <date of change>` and record whether the prediction
    held. Fewer than about 20 prompts after the split is not enough to conclude.
