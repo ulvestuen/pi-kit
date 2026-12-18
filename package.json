@@ -12,7 +12,8 @@
   ],
   "workspaces": [
     "extensions/threema",
-    "extensions/swarm"
+    "extensions/swarm",
+    "extensions/terminal-host"
   ],
   "repository": {
     "type": "git",
@@ -20,6 +21,7 @@
   },
   "pi": {
     "extensions": [
+      "./extensions/terminal-host",
       "./extensions/threema",
       "./extensions/swarm"
     ],

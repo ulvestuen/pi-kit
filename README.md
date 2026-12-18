@@ -8,6 +8,7 @@ Pi agent
 ├─ prompts/      /hansei · /ship
 └─ extensions/   swarm  → /swarm coordinator + @mention board + local web UI
                  threema → send + receive messages
+                 terminal-host → Herdr or Rex skill when detected
 ```
 
 ## Opt into the long-running work rules
@@ -54,6 +55,7 @@ The extensions target Pi **1.1.0+** using the `@earendil-works` SDK packages.
 
 - [`extensions/threema/`](./extensions/threema/) – Threema integration for pi
 - [`extensions/swarm/`](./extensions/swarm/) – `/swarm <goal>` coordinates headless Pi, Claude Code, Codex, and Antigravity CLI workers on an `@mention` board. Native workers [auto-approve tools and run without Swarm isolation](./extensions/swarm/#mixed-swarms).
+- [`extensions/terminal-host/`](./extensions/terminal-host/) – Ask “Open the backend logs in a pane to your right” or “Start a reviewer in the background.” Pi selects Herdr Core/App from `HC_TERMINAL_ID` or Rex from `REX_BLOCK`. With both or neither set, it adds no skill or prompt. Set `PI_TERMINAL_HOST=herdr` or `rex` to choose in a nested terminal, or `none` to disable it. See [remote limits and smoke tests](./extensions/terminal-host/README.md#manual-smoke-tests).
 
 ### Prompt aliases
 

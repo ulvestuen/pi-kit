@@ -1,0 +1,19 @@
+{
+  "name": "pi-terminal-host",
+  "version": "1.0.0",
+  "description": "Pi extension: discover the terminal skill for Herdr or Rex",
+  "type": "module",
+  "pi": {
+    "extensions": ["./index.ts"],
+    "skills": []
+  },
+  "scripts": {
+    "test": "tsx --test test.ts"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.1.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.3"
+  }
+}
