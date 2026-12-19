@@ -6,18 +6,29 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { getSupportedThinkingLevels, StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 
+import { chmodSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { piInvocation } from "./driver.ts";
+import { closePanes, openPanes, tuiHost, viewerCommand, type SwarmPanes } from "./panes.ts";
+import { describePlan, type PlanInput } from "./plan.ts";
+import { planToText, showPlanDialog, textToPlan } from "./plan-dialog.ts";
 import { COORDINATOR } from "./router.ts";
 import { parseSwarmArgs, Swarm } from "./swarm.ts";
 import { HARNESSES } from "./worker.ts";
 import { describeStatus } from "./worktree.ts";
 import { formatMessages } from "./worker-ext.ts";
 
-export const SWARM_TOOLS = ["swarm_add", "swarm_status", "swarm_kill", "board_post", "board_read"];
+const VIEWER = join(dirname(fileURLToPath(import.meta.url)), "viewer.mjs");
+
+export const SWARM_TOOLS = ["swarm_plan", "swarm_status", "swarm_kill", "board_post", "board_read"];
 
 const HELP = [
   "/swarm <goal> [--max-active N] [--max-workers N] [--max-wakes N] [--port N]  start a swarm; this session coordinates",
+  "/swarm plan    show the workflow: planned workers, handoffs, and live states",
   "/swarm ui      show and open the local web UI",
+  "/swarm tui     workflow pane (top right) and board pane (bottom right) in Rex or Herdr App; click a worker for its worklog",
   "/swarm status  roster, queue, and worktrees",
   "/swarm stop    stop workers and the web UI; report unmerged worktrees",
 ].join("\n");
@@ -25,10 +36,12 @@ const HELP = [
 export function coordinatorRules(swarm: Pick<Swarm, "id" | "goal" | "limits">): string {
   return [
     `You are @coordinator of Pi swarm ${swarm.id}. Goal: ${swarm.goal}`,
-    "- Split the goal into a few non-overlapping tracks with clear owners and done criteria. Spawn one worker per track with swarm_add; its brief is posted to the board as an @mention and wakes it.",
+    "- Split the goal into a few non-overlapping tracks with clear owners and done criteria, and propose all workers at once with swarm_plan. The user reviews the workflow in a dialog and approves, edits, or sends feedback; nothing runs before approval. Approved workers are spawned and briefed on the board.",
+    "- Give every planned worker a handoff list: the members it reports to when done (a peer such as verifier, or coordinator). Workers that receive a handoff start when it arrives; the others start at once.",
+    "- To add workers later, call swarm_plan again with only the new workers; the user approves them the same way.",
     '- Use workspace "worktree" for every worker that edits files in parallel with others; use "inherit" (shared checkout) for readers, reviewers, and verifiers. A worktree is not a sandbox.',
     "- Default to Pi. For native Claude Code, Codex, or Antigravity CLI, select claude, codex, or agy respectively. Ask before substituting another harness or provider.",
-    "- Wire collaboration in the briefs: say who hands work to whom (for example builder → @verifier → @coordinator).",
+    "- Wire collaboration in the briefs too: say who hands work to whom (for example builder → @verifier → @coordinator).",
     `- Workers wake only when mentioned and report with @coordinator. After spawning, end your turn: you are woken with unread board messages. Never poll swarm_status in a loop.`,
     "- Merge finished worktree branches yourself (git merge in the main checkout), then swarm_kill the worker to remove its worktree. swarm_kill refuses unmerged work unless force is set; only force when the user agrees to discard it.",
     `- At most ${swarm.limits.maxActive} workers run at once (more wait in a queue), at most ${swarm.limits.maxWorkers} exist at once.`,
@@ -53,6 +66,8 @@ export default function swarmExtension(pi: ExtensionAPI) {
   let swarm: Swarm | null = null;
   let statusCtx: ExtensionContext | null = null;
   let offStatus: (() => void) | null = null;
+  let panes: SwarmPanes | null = null;
+  const execCli = (command: string, args: string[]) => pi.exec(command, args, { timeout: 15_000 });
 
   const need = (): Swarm => {
     if (!swarm) throw new Error("No swarm is running. Start one with /swarm <goal>.");
@@ -88,6 +103,8 @@ export default function swarmExtension(pi: ExtensionAPI) {
     } catch {}
     statusCtx = null;
     setTools(false);
+    if (panes) await closePanes(panes, execCli);
+    panes = null;
     const report = await current.stop(cleanup);
     return Swarm.describeStop(report, current.store.dir);
   };
@@ -120,9 +137,9 @@ export default function swarmExtension(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("swarm", {
-    description: "Coordinate headless workers on a shared @mention board with a local web UI (/swarm <goal> | ui | status | stop)",
+    description: "Coordinate headless workers on a shared @mention board (/swarm <goal> | plan | ui | tui | status | stop)",
     getArgumentCompletions: (prefix: string) => {
-      const items = ["ui", "status", "stop"].filter((v) => v.startsWith(prefix)).map((value) => ({ value, label: value }));
+      const items = ["plan", "ui", ...("host" in tuiHost(process.env) ? ["tui"] : []), "status", "stop"].filter((v) => v.startsWith(prefix)).map((value) => ({ value, label: value }));
       return items.length ? items : null;
     },
     handler: async (args, ctx) => {
@@ -141,6 +158,34 @@ export default function swarmExtension(pi: ExtensionAPI) {
         if (!swarm) return ctx.ui.notify("No swarm is running.", "warning");
         ctx.ui.notify(`Swarm UI: ${swarm.url}`, "info");
         if (ctx.mode === "tui") await openUrl(swarm.url);
+        return;
+      }
+      if (command.action === "plan") {
+        if (!swarm) return ctx.ui.notify("No swarm is running.", "warning");
+        const current = swarm;
+        if (ctx.mode !== "tui") return ctx.ui.notify(current.plan ? describePlan(current.plan) : "The coordinator has not proposed a plan yet.", "info");
+        await showPlanDialog(ctx, liveView(current, true));
+        return;
+      }
+      if (command.action === "tui") {
+        const host = tuiHost(process.env);
+        if ("error" in host) return ctx.ui.notify(host.error, "error");
+        if (ctx.mode !== "tui") return ctx.ui.notify("/swarm tui works only in Pi's interactive terminal UI.", "error");
+        if (!swarm) return ctx.ui.notify("No swarm is running. Start one with /swarm <goal>, then run /swarm tui.", "warning");
+        if (panes) return ctx.ui.notify(`The swarm panes are already open in ${panes.host}.`, "info");
+        const current = swarm;
+        // The UI token goes in a private file, not in argv where other users could read it.
+        const sessionFile = join(current.store.dir, "tui.json");
+        writeFileSync(sessionFile, JSON.stringify({ id: current.id, base: current.apiBase, token: current.uiToken }), { mode: 0o600 });
+        chmodSync(sessionFile, 0o600);
+        try {
+          const opened = await openPanes(host.host, execCli, process.env, viewerCommand(VIEWER, sessionFile));
+          if (swarm !== current) await closePanes(opened, execCli);
+          else panes = opened;
+        } catch (error: any) {
+          return ctx.ui.notify(`Could not open the swarm panes: ${error.message}`, "error");
+        }
+        ctx.ui.notify(`Swarm panes open in ${host.host === "rex" ? "Rex" : "Herdr App"}: workflow top right, board bottom right. Click a worker for its worklog. /swarm stop closes them.`, "info");
         return;
       }
       if (command.action === "status") {
@@ -193,7 +238,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       setTools(true);
       ctx.ui.notify(`Swarm ${swarm.id} started.\nUI: ${swarm.url}\nState: ${swarm.store.dir}`, "info");
       const body = [
-        `Coordinate a swarm for this goal. Split it into non-overlapping tracks, spawn named workers with swarm_add (brief, workspace), then end your turn; workers report back on the board with @coordinator.`,
+        `Coordinate a swarm for this goal. Split it into non-overlapping tracks and propose the workers, their briefs, and their handoffs with swarm_plan. The user approves the workflow before anything runs. After approval, end your turn; workers report back on the board with @coordinator.`,
         "",
         `Goal: ${command.goal}`,
       ].join("\n");
@@ -202,28 +247,91 @@ export default function swarmExtension(pi: ExtensionAPI) {
     },
   });
 
+  /** A live view of the swarm for the plan dialog. */
+  const liveView = (current: Swarm, readOnly: boolean) => ({
+    goal: current.goal,
+    readOnly,
+    plan: () => current.plan,
+    members: () => current.store.getRoster().members,
+    board: () => current.store.messages(),
+    subscribe: (onChange: () => void) => current.onEvent((event) => event.type !== "transcript" && onChange()),
+  });
+
+  /** Ask the user about a proposed plan. Returns the decision; "edit" is handled here by re-proposing. */
+  const reviewPlan = async (current: Swarm, ctx: ExtensionContext): Promise<{ decision: "approve" | "feedback" | "cancel"; feedback?: string }> => {
+    if (ctx.mode !== "tui") {
+      const choice = await ctx.ui.select(`Approve the swarm plan?\n\n${describePlan(current.plan!)}`, ["Approve and start", "Send feedback to the coordinator", "Cancel"]);
+      if (choice === "Approve and start") return { decision: "approve" };
+      if (choice === "Send feedback to the coordinator") return { decision: "feedback", feedback: (await ctx.ui.input("Feedback for the coordinator"))?.trim() };
+      return { decision: "cancel" };
+    }
+    for (;;) {
+      const choice = await showPlanDialog(ctx, liveView(current, false));
+      if (choice === "approve" || choice === "cancel") return { decision: choice };
+      if (choice === "feedback") {
+        const feedback = (await ctx.ui.input("Feedback for the coordinator (it revises the plan)", "e.g. split docs into its own worker"))?.trim();
+        if (feedback) return { decision: "feedback", feedback };
+        continue;
+      }
+      const edited = await ctx.ui.editor("Edit the swarm plan (JSON). Save to review it again; clear it to discard changes.", planToText(current.plan!));
+      if (!edited?.trim()) continue;
+      try {
+        await current.proposePlan(textToPlan(edited));
+      } catch (error: any) {
+        ctx.ui.notify(error.message, "error");
+      }
+    }
+  };
+
   pi.registerTool({
-    name: "swarm_add",
-    label: "Swarm add",
-    description: "Spawn a headless worker and post its brief to wake it. A worktree separates checkouts, not permissions.",
-    promptSnippet: "Spawn a named swarm worker and post its brief to the board",
+    name: "swarm_plan",
+    label: "Swarm plan",
+    description:
+      "Propose swarm workers and their handoffs. The user sees the workflow in a dialog and approves, edits, or sends feedback; on approval the workers are spawned and briefed (workers that receive a handoff start when it arrives). A worktree separates checkouts, not permissions.",
+    promptSnippet: "Propose swarm workers and handoffs for the user to approve; approved workers start",
     promptGuidelines: [
-      "Use swarm_add once per non-overlapping track; give every worker that edits files in parallel workspace \"worktree\".",
-      "After swarm_add calls, end the turn instead of polling swarm_status; workers wake the coordinator with @coordinator.",
+      "Use swarm_plan with every worker of a swarm at once; give each worker that edits files in parallel workspace \"worktree\" and a handoff list.",
+      "If swarm_plan returns user feedback, revise the plan and call swarm_plan again. If it was cancelled, ask the user how to proceed.",
+      "After swarm_plan is approved, end the turn instead of polling swarm_status; workers wake the coordinator with @coordinator.",
     ],
     defaultActive: false,
     parameters: Type.Object({
-      name: Type.String({ description: "Short lowercase handle, e.g. builder, verifier, docs" }),
-      brief: Type.String({ description: "The assignment: scope, files it owns, done criteria, and whom to @mention when done" }),
-      workspace: Type.Optional(StringEnum(["inherit", "worktree"] as const, { description: "inherit (default) = shared main checkout; worktree = separate Git checkout and branch, not a sandbox" })),
-      harness: Type.Optional(StringEnum(HARNESSES, { description: "pi (default), claude (Claude Code), codex, or agy (Antigravity CLI). Native harnesses run with auto-approval, without a sandbox." })),
-      model: Type.Optional(Type.String({ description: "Pi provider/model or native CLI model ID. Omit for the coordinator's model in Pi, or the CLI default in a native harness." })),
-      effort: Type.Optional(Type.String({ description: "Explicit reasoning effort for the selected harness/model; omit to retain the default." })),
+      summary: Type.Optional(Type.String({ description: "One or two sentences: how the work is split and coordinated" })),
+      workers: Type.Array(
+        Type.Object({
+          name: Type.String({ description: "Short lowercase handle, e.g. builder, verifier, docs" }),
+          role: Type.Optional(Type.String({ description: "A few words shown in the workflow graph, e.g. implements the parser" })),
+          brief: Type.String({ description: "The assignment: scope, files it owns, done criteria, and whom to @mention when done" }),
+          handoff: Type.Optional(Type.Array(Type.String(), { description: "Members this worker hands its result to when done: planned workers, coordinator, or human. Default coordinator." })),
+          workspace: Type.Optional(StringEnum(["inherit", "worktree"] as const, { description: "inherit (default) = shared main checkout; worktree = separate Git checkout and branch, not a sandbox" })),
+          harness: Type.Optional(StringEnum(HARNESSES, { description: "pi (default), claude (Claude Code), codex, or agy (Antigravity CLI). Native harnesses run with auto-approval, without a sandbox." })),
+          model: Type.Optional(Type.String({ description: "Pi provider/model or native CLI model ID. Omit for the coordinator's model in Pi, or the CLI default in a native harness." })),
+          effort: Type.Optional(Type.String({ description: "Explicit reasoning effort for the selected harness/model; omit to retain the default." })),
+        }),
+        { minItems: 1 },
+      ),
     }),
-    async execute(_id, params) {
-      const { member, brief } = await need().add(params);
-      const where = member.workspace === "worktree" ? `worktree ${member.cwd} on ${member.branch}` : "the shared checkout";
-      return text(`Added @${member.name} (${member.harness}, ${member.state}) in ${where}. Brief posted as #${brief.id}.`, { member, brief });
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      const current = need();
+      if (!ctx.hasUI) throw new Error("swarm_plan needs a user to approve the plan, and this session has no UI.");
+      const proposed = await current.proposePlan(params as PlanInput);
+      const review = await reviewPlan(current, ctx);
+      if (swarm !== current) throw new Error("The swarm stopped while the plan was under review.");
+      const plan = current.plan!;
+      if (review.decision === "cancel") {
+        await current.setPlan({ ...plan, status: "cancelled" });
+        return text("The user cancelled the plan without feedback. No workers were started. Ask the user how to proceed; do not call swarm_plan again unprompted.", { plan });
+      }
+      if (review.decision === "feedback") {
+        await current.setPlan({ ...plan, status: "proposed", feedback: review.feedback });
+        return text(`The user did not approve plan r${plan.revision} and asks for changes:\n\n${review.feedback ?? "(no text)"}\n\nRevise the plan and call swarm_plan again. No workers were started.`, { plan });
+      }
+      const result = await current.approvePlan(plan);
+      const lines = [`The user approved plan r${result.plan.revision}${plan.revision !== proposed.revision ? " as edited by the user; this is the plan that runs" : ""}:`, describePlan({ summary: result.plan.summary, workers: plan.workers })];
+      lines.push("", `Started: ${result.added.map((m) => `@${m.name} (${m.harness}, ${m.workspace}${m.branch ? " " + m.branch : ""})`).join(", ") || "none"}.`);
+      if (result.error) lines.push(`Stopped at a worker that could not start — ${result.error}. Fix it and propose the remaining workers with swarm_plan.`);
+      else lines.push("Briefs are on the board. Workers that wait for a handoff start when it arrives. End your turn now.");
+      return text(lines.join("\n"), { plan: result.plan, added: result.added, error: result.error });
     },
   });
 

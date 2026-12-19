@@ -1,14 +1,16 @@
 # /swarm
 
 `/swarm <goal>` makes the current Pi session the **coordinator** of named
-worker agents. They talk on a shared, append-only message board using
+worker agents. The coordinator first proposes a plan, and you approve it in a
+dialog before any worker starts. They talk on a shared, append-only message board using
 `@mentions`, and a small web page on `127.0.0.1` shows everything live and
 lets you post as `human`.
 
 ```text
 coordinator (this session)            .swarm/<id>/board.jsonl   append-only log
- ├─ swarm_add builder  ──brief @builder──▶ builder  (git worktree swarm/<id>/builder)
- ├─ swarm_add verifier ──brief @verifier─▶ verifier (shared checkout)
+ ├─ swarm_plan ─▶ you approve, edit, or send feedback in a workflow dialog
+ ├─ brief @builder  ─▶ builder  (git worktree swarm/<id>/builder), starts at once
+ ├─ brief @verifier ─▶ verifier (shared checkout), starts on builder's handoff
  │        builder ── "@verifier ready" ──▶ verifier ── "@coordinator verified" ──▶ coordinator
  └─ http://127.0.0.1:<port>/?t=<token>   roster · board · transcripts · composer
 ```
@@ -18,7 +20,9 @@ coordinator (this session)            .swarm/<id>/board.jsonl   append-only log
 | Command | Effect |
 | --- | --- |
 | `/swarm <goal> [--max-active N] [--max-workers N] [--max-wakes N] [--port N]` | Start a swarm, print the UI URL, turn on the coordinator tools, and hand the goal to the coordinator |
+| `/swarm plan` | Show the workflow: planned workers, handoffs, and live states |
 | `/swarm ui` | Print the UI URL and open it in your browser |
+| `/swarm tui` | In Rex or Herdr App only: open the workflow pane top right and the board pane bottom right of Pi. Click a worker for its worklog |
 | `/swarm status` | Roster, queued wakes, worktree merge status |
 | `/swarm stop` | Stop workers and the web server; remove merged worktrees and report the unmerged ones |
 
@@ -32,10 +36,60 @@ The following tools are available only to the coordinator of a running swarm:
 
 | Tool | Purpose |
 | --- | --- |
-| `swarm_add` | Add a worker (`name`, `brief`, `workspace`: `inherit` or `worktree`, `harness`, optional `model` and `effort`). Its brief is posted as `@name` and wakes it. |
+| `swarm_plan` | Propose workers (`name`, `role`, `brief`, `handoff`, `workspace`: `inherit` or `worktree`, `harness`, optional `model` and `effort`) and wait for your decision. On approval each brief is posted as `@name`. Workers that no one hands off to wake at once; the others wake on the handoff that reaches them. |
 | `swarm_status` | Roster, queue, and worktree status |
 | `swarm_kill` | Stop a worker. A worktree worker's checkout and branch are removed only when the branch is merged and has no uncommitted changes; otherwise `force` is required. |
 | `board_post` / `board_read` | Post as `@coordinator` / read history |
+
+## Plan approval
+
+`swarm_plan` opens a dialog with the planned workflow. Workers are grouped
+into stages between the coordinator that briefs them and the one that collects
+results. A worker is in a later stage when another worker hands off to it.
+Each box shows the harness, workspace, role, and handoff targets. Use ↑/↓ to
+select a worker and read its brief.
+
+| Key | Effect |
+| --- | --- |
+| Enter or `a` | Approve: spawn the workers in stage order and start the first stage |
+| `e` | Edit the plan as JSON in Pi's editor (names, briefs, handoffs, harnesses, models), then review it again |
+| `f` | Send feedback; the coordinator revises the plan and asks again |
+| Esc | Cancel; nothing starts and the coordinator asks how to proceed |
+
+Nothing runs before approval. To add workers later, the coordinator proposes
+only the new ones with `swarm_plan`, and you approve them in the same dialog.
+The plan is saved in `.swarm/<id>/plan.json`. Outside the interactive TUI
+(RPC), the plan is shown as text with approve, feedback, and cancel choices.
+
+## Terminal panes (`/swarm tui`)
+
+`/swarm tui` requires Pi to run inside Rex or Herdr App. It uses the same
+host detection as the [terminal-host](../terminal-host/README.md) extension
+and follows its terminal-rex and terminal-herdr skills. Anywhere else, or when
+both or neither host ID is set, it refuses and points you to `/swarm ui`.
+
+- **Rex.** It checks Pi's `REX_BLOCK`, then splits that block to the right
+  for the workflow and splits the workflow block below for the board. It uses
+  `--focus=false` so focus stays with Pi.
+- **Herdr App.** It checks that the window is open with `herdr-app status`.
+  Then it focuses Pi's own terminal (`HC_TERMINAL_ID`), splits right
+  (workflow), and splits that pane down (board). Focus returns to Pi
+  afterwards.
+
+The panes run `viewer.mjs` under Pi's Node, reading the live event stream from
+the local server. They get the API address and UI token from
+`.swarm/<id>/tui.json` (mode 0600), never from argv.
+
+- **Workflow pane:** the same graph as the dialog with live states, plus a ✓
+  on each handoff that has happened. Click a worker, or use ←/→ and Enter, to
+  open its worklog: wakes, tool calls, replies, and turn ends, followed live
+  like the web UI's transcript drawer. Esc or a click outside closes it.
+- **Board pane:** every board message, following new posts. Scroll with the
+  wheel, ↑/↓, or PgUp/PgDn; End follows again.
+
+`/swarm stop` closes both panes, and a viewer also exits when the swarm's
+server goes away. Board and transcript text is stripped of terminal escape
+sequences before display.
 
 ## Mixed swarms
 
@@ -105,8 +159,8 @@ Claude Code, Codex, and Antigravity run headlessly in their native permission by
 
 | Endpoint | |
 | --- | --- |
-| `GET /api/state` | Goal, limits, roster, board, and queue |
-| `GET /api/events` | SSE: `snapshot`, then `board`, `roster`, `transcript` |
+| `GET /api/state` | Goal, limits, roster, board, queue, and plan |
+| `GET /api/events` | SSE: `snapshot`, then `board`, `roster`, `transcript`, `plan` |
 | `GET /api/workers/:name/transcript` | Full transcript records |
 | `POST /api/board` `{ "body": "..." }` | Post as `human`; routes mentions like any other post |
 
