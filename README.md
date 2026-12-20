@@ -15,7 +15,8 @@ Pi agent
 
 [`context/AGENTS.global.md`](./context/AGENTS.global.md) holds short global
 rules for long-running work: keep going through multi-item work without
-waiting for "continue", stop and ask on usage limits or paid credits, and send
+waiting for "continue", take safe, reversible next steps instead of ending on
+an offer, stop and ask on usage limits or paid credits, and send
 Threema updates only when the `threema_send` tool is available. It is opt-in
 and never installed by `pi install`. [`AGENTS.md`](./AGENTS.md) only adds facts
 and check commands for working on pi-kit itself. To use the global rules with

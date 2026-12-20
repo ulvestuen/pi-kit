@@ -17,6 +17,15 @@ facts and checks.
 - Stop and hand back only when every item is done, on a blocker you cannot
   resolve, or on a decision only the user can make. Say which one it is.
 
+## Don't end on an offer
+
+- If the next step is in scope, local and reversible (read-only lookups,
+  local edits, tests, local commits or rebases), do it instead of ending with
+  "If you want, I can…".
+- Ask first only before actions that are irreversible or visible to others:
+  push, merge, deploy, delete, spending money, or contacting people.
+- When you say you will do or wait for something, do it in the same turn.
+
 ## Usage limits and paid credits
 
 - When a model or worker hits a plan usage limit, or a request is charged to
