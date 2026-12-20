@@ -178,6 +178,11 @@ export class Swarm {
     return () => this.router.off("event", listener);
   }
 
+  /** True once the user has approved a plan; later amendments run without another review. */
+  get planApproved(): boolean {
+    return this.approvedWorkers !== null;
+  }
+
   liveMembers(): Member[] {
     return this.store.getRoster().members.filter((m) => m.name !== COORDINATOR && m.state !== "killed");
   }

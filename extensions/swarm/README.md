@@ -36,7 +36,7 @@ The following tools are available only to the coordinator of a running swarm:
 
 | Tool | Purpose |
 | --- | --- |
-| `swarm_plan` | Propose workers (`name`, `role`, `brief`, `handoff`, `workspace`: `inherit` or `worktree`, `harness`, optional `model` and `effort`) and wait for your decision. On approval each brief is posted as `@name`. Workers that no one hands off to wake at once; the others wake on the handoff that reaches them. |
+| `swarm_plan` | Propose workers (`name`, `role`, `brief`, `handoff`, `workspace`: `inherit` or `worktree`, `harness`, optional `model` and `effort`) and wait for your decision on the first plan; later calls are auto-approved. On approval each brief is posted as `@name`. Workers that no one hands off to wake at once; the others wake on the handoff that reaches them. |
 | `swarm_status` | Roster, queue, and worktree status |
 | `swarm_kill` | Stop a worker. A worktree worker's checkout and branch are removed only when the branch is merged and has no uncommitted changes; otherwise `force` is required. |
 | `board_post` / `board_read` | Post as `@coordinator` / read history |
@@ -56,8 +56,12 @@ select a worker and read its brief.
 | `f` | Send feedback; the coordinator revises the plan and asks again |
 | Esc | Cancel; nothing starts and the coordinator asks how to proceed |
 
-Nothing runs before approval. To add workers later, the coordinator proposes
-only the new ones with `swarm_plan`, and you approve them in the same dialog.
+Nothing runs before approval. You approve only the first plan; after that the
+swarm runs hands-off. When the coordinator later calls `swarm_plan` again (for
+example to replace a worker that failed, or to add workers), it proposes only
+the new ones and they are approved automatically and start at once, without a
+dialog. Use `/swarm plan` to see the current workflow, and post as `human` on
+the board or `/swarm stop` to steer or halt the run.
 The plan is saved in `.swarm/<id>/plan.json`. Outside the interactive TUI
 (RPC), the plan is shown as text with approve, feedback, and cancel choices.
 

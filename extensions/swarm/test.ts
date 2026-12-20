@@ -723,11 +723,13 @@ describe("swarm plan", () => {
       const proposed = await swarm.proposePlan(plan);
       assert.equal(proposed.status, "proposed");
       assert.equal(swarm.liveMembers().length, 0, "nothing runs before approval");
+      assert.equal(swarm.planApproved, false, "the first plan needs the user's review");
       assert.equal(JSON.parse(readFileSync(join(swarm.store.dir, "plan.json"), "utf8")).revision, 1);
       const result = await swarm.approvePlan(proposed);
       assert.equal(result.error, undefined);
       assert.deepEqual(result.added.map((m) => m.name), ["builder", "docs", "verifier"]);
       assert.equal(swarm.plan!.status, "approved");
+      assert.equal(swarm.planApproved, true, "later amendments are auto-approved");
       assert.deepEqual(events, ["proposed", "approved"]);
       // The verifier's brief is on the board, but it waits for the builder's handoff.
       const verifierBrief = swarm.store.messages().find((m) => m.kind === "brief" && m.mentions[0] === "verifier")!;
