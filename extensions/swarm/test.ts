@@ -851,36 +851,133 @@ describe("/swarm tui panes", () => {
     assert.deepEqual(calls.at(-1), ["rex", "block", "close", "block:w"]);
   });
 
-  it("Herdr: anchors on Pi's terminal, splits right then down, and restores focus", async () => {
-    const calls: any[] = [];
-    let n = 0;
-    const exec = async (cmd: string, args: string[]) => {
-      const call = args[0] === "do" ? { cmd: args[1], ...JSON.parse(args[2]) } : { cmd: args[0] };
-      calls.push(call);
-      return ok(call.cmd === "pane.split" ? JSON.stringify({ pane: `p${++n}`, terminal: `t${n}` }) : "{}");
+  const viewers = viewerCommand("/linux/my viewer.mjs", "/linux/tui.json", "/linux/node");
+  const windows = "/mnt/c/Program Files/Herdr/herdr-app.exe";
+  const winPath = "C:\\Program Files\\Herdr\\herdr-app.exe";
+  const wsl = "6.6.1-microsoft-standard-WSL2";
+  function desktop(remote = true) {
+    const prefix = remote ? "lab/" : "";
+    const space = (machine: string) => {
+      const m = machine ? `${machine}/` : "";
+      return { machine: machine || null, id: m + "s1", tabs: [{ id: m + "tb2", terminals: [{ terminal: m + "t10", pane: m + "p9" }] }] };
     };
-    const panes = await openPanes("herdr", exec, { HC_TERMINAL_ID: "t10" }, { workflow: ["node", "v", "workflow", "s"], board: ["node", "v", "board", "s"] });
-    assert.deepEqual(panes, { host: "herdr", ids: ["p1", "p2"] });
-    assert.deepEqual(calls.slice(0, 4), [
-      { cmd: "status" },
-      { cmd: "pane.focus", terminal: "t10" },
-      { cmd: "pane.split", direction: "right", argv: ["node", "v", "workflow", "s"] },
-      { cmd: "pane.split", direction: "down", pane: "p1", argv: ["node", "v", "board", "s"] },
-    ]);
-    assert.deepEqual(calls.at(-1), { cmd: "pane.focus", terminal: "t10" });
-    calls.length = 0;
-    await closePanes(panes, exec);
-    assert.deepEqual(calls, [{ cmd: "pane.close", pane: "p1" }, { cmd: "pane.close", pane: "p2" }]);
+    const fixture = {
+      spaces: remote ? [space("other"), space("lab")] : [space("")],
+      app: remote ? windows : "herdr-app", hc: "hc.exe", paths: winPath + "\r\n", missing: false,
+      duplicate: false, failBoard: false, moved: false, offline: false, created: 12345,
+      actions: [] as any[], calls: [] as string[][],
+    };
+    let focused = "p7";
+    const refused = { code: 1, stdout: "", stderr: "Connection refused" };
+    const exec = async (exe: string, args: string[]) => {
+      fixture.calls.push([exe, ...args]);
+      if (exe === "hc" || exe === fixture.hc) {
+        const address = args[1];
+        return ok(JSON.stringify({ address, state: "live", created_ms: exe === "hc" ? 12345 : fixture.created, pid: address === "other/t10" && !fixture.duplicate ? 42 : 73,
+          labels: { "herdr.space": "s1", "herdr.tab": "tb2" } }));
+      }
+      if (exe === "herdr-app" && remote) {
+        if (fixture.missing) throw new Error("ENOENT");
+        return refused;
+      }
+      if (exe === "powershell.exe") return { ...refused, stderr: "ENOENT" };
+      if (exe === "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe") return ok(fixture.paths);
+      if (exe === "wslpath" && args[0] === "-u" && args[1] === winPath) return ok(windows + "\n");
+      if (exe !== fixture.app || fixture.offline) return refused;
+      if (args[0] === "status") return ok(JSON.stringify({ focused_pane: focused }));
+      if (args[0] === "ls") return ok(JSON.stringify({ spaces: fixture.spaces }));
+      const action = { cmd: args[1], ...JSON.parse(args[2]) };
+      fixture.actions.push(action);
+      if (action.cmd !== "pane.split") return ok("{}");
+      const board = action.direction === "down";
+      if (board && fixture.failBoard) return ok('{"error":"no room"}');
+      const pane = prefix + (board ? "p2" : "p1");
+      focused = fixture.moved ? "p8" : pane;
+      const created = { pane, terminal: prefix + (board ? "t2" : "t1") };
+      fixture.spaces.at(-1)!.tabs[0].terminals.push(created);
+      return ok(JSON.stringify(created));
+    };
+    const open = (release = wsl, env = {}) => openPanes("herdr", exec, { HC_TERMINAL_ID: "t10", ...env }, viewers, release);
+    return Object.assign(fixture, { open, exec });
+  }
+
+  for (const mode of ["native", "missing", "refused"]) {
+    it(`Herdr: verified explicit splits and stop on the same desktop (${mode})`, async () => {
+      const local = mode === "native";
+      const d = desktop(!local);
+      d.missing = mode === "missing";
+      const m = local ? "" : "lab/";
+      const panes = await d.open();
+      assert.ok(d.calls.some(c => c.join(" ") === "hc get t10 --json"));
+      if (!local) assert.ok(d.calls.some(c => c.join(" ") === "hc.exe get lab/t10 --json"));
+      assert.deepEqual(d.actions.slice(0, 2), [
+        { cmd: "pane.split", pane: m + "p9", direction: "right", argv: viewers.workflow },
+        { cmd: "pane.split", pane: m + "p1", direction: "down", argv: viewers.board },
+      ]);
+      assert.deepEqual(d.actions.at(-1), { cmd: "pane.focus", pane: "p7" });
+      await closePanes(panes, d.exec);
+      assert.deepEqual(d.actions.slice(-2), ["p1", "p2"].map(id => ({ cmd: "pane.close", pane: m + id })));
+      assert.ok(d.calls.filter(c => c[1] === "do").every(c => c[0] === d.app));
+    });
+  }
+
+  it("Herdr: finds the standard Windows Core beside the App without Windows PATH", async () => {
+    const d = desktop();
+    d.hc = "/mnt/c/Program Files/herdr-core/hc.exe";
+    await d.open();
+    assert.ok(d.calls.some(c => c[0] === d.hc && c[2] === "lab/t10"));
   });
 
-  it("Herdr: reports a closed window without changing anything", async () => {
-    const calls: string[] = [];
-    const exec = async (_cmd: string, args: string[]) => {
-      calls.push(args[0]);
-      return { stdout: "", stderr: "herdr-app: no Herdr window at /x.sock: Connection refused", code: 1 };
-    };
-    await assert.rejects(openPanes("herdr", exec, { HC_TERMINAL_ID: "t10" }, { workflow: ["a"], board: ["b"] }), /Herdr App window open\?\) failed: herdr-app: no Herdr window/);
-    assert.deepEqual(calls, ["status"]);
+  it("Herdr: skips a pane whose viewer was replaced before stop", async () => {
+    const d = desktop();
+    const panes = await d.open();
+    d.spaces[1].tabs[0].terminals[1].terminal = "lab/t55";
+    await closePanes(panes, d.exec);
+    assert.deepEqual(d.actions.filter(a => a.cmd === "pane.close"), [{ cmd: "pane.close", pane: "lab/p2" }]);
+  });
+
+  it("Herdr: honors explicit remote bridges and a subsequent user focus change", async () => {
+    const d = desktop();
+    d.moved = true;
+    d.app = "/bridge/app";
+    d.hc = "/bridge/hc";
+    await d.open("linux", { PI_HERDR_APP: d.app, PI_HERDR_HC: d.hc });
+    assert.ok(!d.actions.some(a => a.cmd === "pane.focus"));
+  });
+
+  it("Herdr: refuses hidden, misplaced, or ambiguous terminals before any changes", async () => {
+    for (const reason of ["hidden", "tab", "space", "duplicate", "missing", "reused", "wrong alias"]) {
+      const d = desktop();
+      const space = d.spaces[1];
+      if (reason === "reused") d.created++;
+      if (reason === "wrong alias") space.tabs[0].terminals[0].terminal = "unknown/t10";
+      if (reason === "hidden") space.tabs[0].terminals = [];
+      if (reason === "tab") space.tabs[0].id = "lab/tb3";
+      if (reason === "space") space.id = "lab/s2";
+      if (reason === "duplicate") d.duplicate = true;
+      if (reason === "missing") space.tabs[0].terminals[0].pane = "";
+      await assert.rejects(d.open(), /pane.*\/swarm ui/i);
+      assert.deepEqual(d.actions, []);
+    }
+  });
+
+  it("Herdr: distinguishes local failure from missing, ambiguous or offline Windows desktops", async () => {
+    await assert.rejects(desktop().open("linux"), /local.*Connection refused.*\/swarm ui/i);
+    for (const paths of ["", winPath + "\r\nD:\\herdr-app.exe\r\n", winPath]) {
+      const d = desktop();
+      d.paths = paths;
+      d.offline = true;
+      await assert.rejects(d.open(), /Windows.*\/swarm ui/i);
+      if (paths !== winPath) assert.ok(!d.calls.some(c => c[0] === "wslpath"));
+      assert.deepEqual(d.actions, []);
+    }
+  });
+
+  it("Herdr: rolls back only the workflow on the Windows route", async () => {
+    const d = desktop();
+    d.failBoard = true;
+    await assert.rejects(d.open(), /no room/);
+    assert.deepEqual(d.actions.filter(a => a.cmd === "pane.close"), [{ cmd: "pane.close", pane: "lab/p1" }]);
   });
 });
 

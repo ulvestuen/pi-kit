@@ -75,10 +75,10 @@ both or neither host ID is set, it refuses and points you to `/swarm ui`.
 - **Rex.** It checks Pi's `REX_BLOCK`, then splits that block to the right
   for the workflow and splits the workflow block below for the board. It uses
   `--focus=false` so focus stays with Pi.
-- **Herdr App.** It checks that the window is open with `herdr-app status`.
-  Then it focuses Pi's own terminal (`HC_TERMINAL_ID`), splits right
-  (workflow), and splits that pane down (board). Focus returns to Pi
-  afterwards.
+- **Herdr App.** Swarm verifies `HC_TERMINAL_ID` with local `hc get` and
+  finds Pi's pane in `herdr-app ls`. It splits that pane right (workflow),
+  then the workflow pane down (board). If a split took focus and a Swarm
+  pane still has it, Swarm restores the previously focused pane.
 
 The panes run `viewer.mjs` under Pi's Node, reading the live event stream from
 the local server. They get the API address and UI token from
@@ -94,6 +94,31 @@ the local server. They get the API address and UI token from
 `/swarm stop` closes both panes, and a viewer also exits when the swarm's
 server goes away. Board and transcript text is stripped of terminal escape
 sequences before display.
+
+### Herdr desktops and remote Core hosts
+
+Swarm tries `herdr-app status` locally first on Linux, macOS and Windows.
+It never launches or restarts the desktop. If the local window is unavailable
+on WSL, Swarm also checks the kernel release to detect WSL without `WSL_*`
+variables. It uses Windows PowerShell (on `PATH` or under `/mnt/c/Windows`)
+to find one running `herdr-app.exe` path, converts it with `wslpath -u` and
+checks that window. Windows interop must work. Swarm looks for `hc.exe` on
+`PATH` and in the sibling `herdr-core` installation. Set `PI_HERDR_HC` to
+its WSL path if installed elsewhere.
+
+On other remote hosts, a Core registration alone gives Pi no route back to
+the desktop. Set **both** `PI_HERDR_APP` and `PI_HERDR_HC` before starting Pi
+to select existing bridges to the same desktop instead of local discovery.
+Each must be a single executable, not a shell command. They must preserve
+arguments, JSON output and exit codes for `herdr-app status`, `ls`, `do`
+and desktop-side `hc get`. Swarm doesn't set up forwarding.
+
+The desktop must show Pi in a registered remote space. Swarm checks the
+machine-qualified address against the local process ID, creation time and
+space/tab labels. Hidden or ambiguous panes stop the operation. Node, the
+viewer and the private session file stay on Pi's host. Rollback and stop
+use the same desktop and skip panes whose terminal changed. If the desktop
+or its Core cannot be verified, use `/swarm ui`.
 
 ## Mixed swarms
 
