@@ -1,0 +1,36 @@
+{
+  "name": "pi-kit-roam-swarm",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Approve a workflow, coordinate native Roam subagents and follow their handoffs on a live board.",
+  "keywords": [
+    "pi-roam-plugin"
+  ],
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ulvestuen/pi-kit.git",
+    "directory": "roam/swarm"
+  },
+  "exports": {
+    "./contract": "./contract.ts"
+  },
+  "engines": {
+    "node": ">=26.15.1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "^1.12.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-roam": "1.12.0",
+    "@types/node": "^22.19.0",
+    "typescript": "^6.0.3",
+    "@testing-library/dom": "10.4.2"
+  },
+  "scripts": {
+    "check": "tsc -p . && pi-roam plugin check .",
+    "test": "node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=90000 \"test/*.test.ts\"",
+    "test:page": "node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=90000 --test-force-exit \"test/*.test.tsx\""
+  }
+}

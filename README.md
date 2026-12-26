@@ -11,6 +11,27 @@ Pi agent
                  terminal-host → Herdr or Rex skill when detected
 ```
 
+## Pi Roam (opt in)
+
+[Swarm for Pi Roam](./roam/swarm/) runs an approved dependency graph on
+Roam's **native subagents**. It adds an approval card, a shared board, bounded
+concurrency, per-worker access and optional Git worktrees. It is separate
+from the CLI `/swarm` extension; installing pi-kit in normal Pi doesn't enable it.
+
+1. In Roam's **Plugins → Add plugin**, select the local folder `roam/swarm/`
+   in this checkout, not the repository root. Apply the change.
+2. From the repository root, run `node roam/link.mjs` to preview the `/swarm`
+   prompt link, then `node roam/link.mjs --apply` to create it.
+3. In a Roam project, try `/swarm Review the current diff for regressions and missing tests`.
+
+Add `--shared` to the link command to also share the five skills and the
+`/ship` and `/hansei` prompts. This links individual resources into
+`~/.config/pi/{skills,prompts}` on the current machine, not `~/.pi/agent/`.
+It refuses conflicts. Use `node roam/link.mjs --remove --shared` to remove
+matching links only. `/hansei` still analyzes **Pi CLI** logs, not Roam transcripts.
+The Roam plugin and its [tests](./roam/swarm/#development) have their own
+npm workspace under `roam/`; they don't change the CLI's SDK or Node requirement.
+
 ## Opt into the long-running work rules
 
 [`context/AGENTS.global.md`](./context/AGENTS.global.md) holds short global
@@ -32,7 +53,7 @@ sessions or after `/reload`.
 
 ## Verification
 
-Run every workspace test suite from the repository root:
+Run the CLI workspace, skill, link and scheduler tests from the repository root:
 
 ```sh
 npm test

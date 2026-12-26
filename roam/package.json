@@ -1,0 +1,12 @@
+{
+  "name": "pi-kit-roam",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": ["swarm"],
+  "scripts": {
+    "check": "npm run check -w pi-kit-roam-swarm",
+    "test": "npm test -w pi-kit-roam-swarm",
+    "test:page": "npm run test:page -w pi-kit-roam-swarm"
+  }
+}

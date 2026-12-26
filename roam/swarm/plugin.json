@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "ulvestuen.swarm",
+  "version": "0.1.0",
+  "title": "Swarm",
+  "description": "Approve a workflow, coordinate native Roam subagents and follow their handoffs on a live board.",
+  "icon": "call_split",
+  "requires": ["pi.harness", "pi.subagents"]
+}
