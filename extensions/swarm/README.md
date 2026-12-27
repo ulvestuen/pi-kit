@@ -15,6 +15,21 @@ coordinator (this session)            .swarm/<id>/board.jsonl   append-only log
  └─ http://127.0.0.1:<port>/?t=<token>   roster · board · transcripts · composer
 ```
 
+## Ask in words
+
+You don't have to type `/swarm`. The agent has a `swarm_start` tool and uses it
+when you ask for a swarm, a team, or parallel agents anywhere in a message:
+
+```text
+The parser is slow and undocumented. Put together an engineering team to fix it:
+one profiles and optimizes, one writes docs, and a Codex reviewer checks both.
+```
+
+The agent can also start a swarm itself when a task splits into several
+substantial, independent tracks. Either way it works like `/swarm <goal>`: no
+worker runs before you approve the plan. `swarm_start` needs a session with a
+UI, and workers cannot start swarms of their own.
+
 ## Commands
 
 | Command | Effect |
@@ -32,7 +47,9 @@ worker), and `PI_SWARM_PORT` (default: a random free port).
 
 ## Tools
 
-The following tools are available only to the coordinator of a running swarm:
+`swarm_start` (`goal`, optional `maxWorkers` and `maxActive`) is available in
+every session except workers. The following tools are available only to the
+coordinator of a running swarm:
 
 | Tool | Purpose |
 | --- | --- |

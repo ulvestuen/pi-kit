@@ -12,7 +12,8 @@ import { nativeWorker, validateNativeModel } from "./native.ts";
 import { formatUnread, parseMentions, Router, validName, type AgentHandle } from "./router.ts";
 import { startServer, type ServerApi } from "./server.ts";
 import { Mutex, readJsonl, SwarmStore } from "./store.ts";
-import { parseSwarmArgs, Swarm } from "./swarm.ts";
+import swarmExtension, { SWARM_TOOLS } from "./index.ts";
+import { parseSwarmArgs, resolveLimits, Swarm } from "./swarm.ts";
 import { addWorktree, excludeDir, removeWorktree, worktreeStatus } from "./worktree.ts";
 import { closePanes, openPanes, tuiHost, viewerCommand } from "./panes.ts";
 import { briefFor, describePlan, spawnOrder, validatePlan } from "./plan.ts";
@@ -256,6 +257,76 @@ describe("parseSwarmArgs", () => {
     assert.deepEqual(parseSwarmArgs("go", { PI_SWARM_MAX_WORKERS: "3", PI_SWARM_MAX_ACTIVE: "1" }), { action: "start", goal: "go", limits: { maxActive: 1, maxWorkers: 3 }, port: undefined });
     assert.throws(() => parseSwarmArgs("go --max-active 0", {}), /Invalid maxActive/);
     assert.throws(() => parseSwarmArgs("--max-active 2", {}), /goal/);
+  });
+});
+
+describe("swarm_start", () => {
+  function load(cwd: string, hasUI = true) {
+    const tools = new Map<string, any>();
+    const commands = new Map<string, any>();
+    const handlers = new Map<string, any>();
+    const notices: string[] = [];
+    let active: string[] = [];
+    swarmExtension({
+      on: (name: string, handler: any) => handlers.set(name, handler),
+      registerTool(tool: any) {
+        tools.set(tool.name, tool);
+        if (tool.defaultActive !== false) active.push(tool.name);
+      },
+      registerCommand: (name: string, command: any) => commands.set(name, command),
+      getActiveTools: () => active,
+      setActiveTools: (names: string[]) => { active = names; },
+      getThinkingLevel: () => "off",
+      sendUserMessage() {},
+      sendMessage() {},
+    } as any);
+    const ctx = { cwd, hasUI, mode: "rpc", isIdle: () => true, ui: { notify: (m: string) => notices.push(m), setStatus() {}, select: async () => "Cancel" } } as any;
+    const call = (name: string, params: any) => tools.get(name).execute("id", params, undefined, undefined, ctx);
+    return { tools, commands, handlers, notices, ctx, call, active: () => active };
+  }
+
+  it("is the only swarm tool active before a swarm, and starts one with the coordinator rules in its result", async () => {
+    const x = load(gitRepo());
+    await x.handlers.get("session_start")();
+    assert.deepEqual(x.active(), ["swarm_start"]);
+    try {
+      // Goals are taken literally: "stop" is not a subcommand and flags are not parsed.
+      const [first, second] = await Promise.allSettled([x.call("swarm_start", { goal: "stop --port flakes", maxWorkers: 3 }), x.call("swarm_start", { goal: "other" })]);
+      assert.equal(first.status, "fulfilled");
+      assert.equal(second.status, "rejected", "concurrent starts must not leak a swarm");
+      const result = (first as PromiseFulfilledResult<any>).value;
+      assert.equal(result.details.goal, "stop --port flakes");
+      assert.equal(result.details.limits.maxWorkers, 3);
+      assert.match(result.content[0].text, /You are @coordinator[\s\S]*swarm_plan/);
+      assert.deepEqual(x.active(), ["swarm_start", ...SWARM_TOOLS]);
+      // The user still reviews the first plan.
+      const plan = await x.call("swarm_plan", { workers: [{ name: "builder", brief: "build" }] });
+      assert.match(plan.content[0].text, /cancelled the plan[\s\S]*No workers were started/i);
+      await assert.rejects(x.call("swarm_start", { goal: "again" }), /already open/);
+      await x.commands.get("swarm").handler("again", x.ctx);
+      assert.match(x.notices.at(-1)!, /already open/);
+      await x.commands.get("swarm").handler("stop", x.ctx);
+      assert.deepEqual(x.active(), ["swarm_start"]);
+    } finally {
+      await x.handlers.get("session_shutdown")();
+    }
+  });
+
+  it("refuses without a UI and is not offered to workers", async () => {
+    const x = load(tmp(), false);
+    await assert.rejects(x.call("swarm_start", { goal: "g" }), /no UI/);
+    assert.deepEqual(x.active(), ["swarm_start"]);
+    process.env.PI_SWARM_ROLE = "worker";
+    try {
+      assert.equal(load(tmp()).tools.size, 0);
+    } finally {
+      delete process.env.PI_SWARM_ROLE;
+    }
+  });
+
+  it("lets explicit limits override the environment", () => {
+    assert.deepEqual(resolveLimits({ maxWorkers: 5, maxActive: undefined }, { PI_SWARM_MAX_WORKERS: "3", PI_SWARM_MAX_ACTIVE: "2", PI_SWARM_PORT: "8787" }), { limits: { maxActive: 2, maxWorkers: 5 }, port: 8787 });
+    assert.throws(() => resolveLimits({}, { PI_SWARM_MAX_ACTIVE: "x" }), /Invalid maxActive/);
   });
 });
 

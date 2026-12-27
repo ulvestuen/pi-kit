@@ -1,4 +1,5 @@
-// /swarm: turn this session into the coordinator of headless workers that collaborate on a shared append-only board.
+// /swarm, or swarm_start when the user asks in words: turn this session into the coordinator of headless workers that
+// collaborate on a shared append-only board.
 // Workers wake only on @mentions; a 127.0.0.1 web page shows the roster, the board,
 // and each worker's transcript, and lets the human post. See README.md.
 
@@ -15,13 +16,14 @@ import { closePanes, openPanes, tuiHost, viewerCommand, type SwarmPanes } from "
 import { describePlan, type PlanInput } from "./plan.ts";
 import { planToText, showPlanDialog, textToPlan } from "./plan-dialog.ts";
 import { COORDINATOR } from "./router.ts";
-import { parseSwarmArgs, Swarm } from "./swarm.ts";
+import { parseSwarmArgs, resolveLimits, Swarm, type SwarmLimits } from "./swarm.ts";
 import { HARNESSES } from "./worker.ts";
 import { describeStatus } from "./worktree.ts";
 import { formatMessages } from "./worker-ext.ts";
 
 const VIEWER = join(dirname(fileURLToPath(import.meta.url)), "viewer.mjs");
 
+/** Coordinator tools, active only while a swarm runs. swarm_start is always active, so it is not listed. */
 export const SWARM_TOOLS = ["swarm_plan", "swarm_status", "swarm_kill", "board_post", "board_read"];
 
 const HELP = [
@@ -64,13 +66,14 @@ export default function swarmExtension(pi: ExtensionAPI) {
   if (process.env.PI_SWARM_ROLE === "worker") return;
 
   let swarm: Swarm | null = null;
+  let starting = false;
   let statusCtx: ExtensionContext | null = null;
   let offStatus: (() => void) | null = null;
   let panes: SwarmPanes | null = null;
   const execCli = (command: string, args: string[]) => pi.exec(command, args, { timeout: 15_000 });
 
   const need = (): Swarm => {
-    if (!swarm) throw new Error("No swarm is running. Start one with /swarm <goal>.");
+    if (!swarm) throw new Error("No swarm is running. Start one with swarm_start or /swarm <goal>.");
     return swarm;
   };
 
@@ -109,13 +112,48 @@ export default function swarmExtension(pi: ExtensionAPI) {
     return Swarm.describeStop(report, current.store.dir);
   };
 
+  /** Start a swarm with this session as coordinator and turn its tools on. Shared by /swarm and swarm_start. */
+  const startSwarm = async (goal: string, options: { limits: Partial<SwarmLimits>; port?: number }, ctx: ExtensionContext): Promise<Swarm> => {
+    if (swarm || starting) throw new Error("A swarm is already open or starting. The user can end it with /swarm stop.");
+    starting = true;
+    try {
+      swarm = await Swarm.start({
+        goal,
+        cwd: ctx.cwd,
+        pi: piInvocation(),
+        port: options.port,
+        ...options.limits,
+        coordinatorModel: modelSpec(ctx, pi.getThinkingLevel()),
+        validatePiEffort: (model, effort) => {
+          const slash = model.indexOf("/");
+          const entry = slash > 0 && ctx.modelRegistry.find(model.slice(0, slash), model.slice(slash + 1));
+          if (!entry) throw new Error(`Explicit Pi effort requires a known provider/model; ${model} was not found.`);
+          if (!getSupportedThinkingLevels(entry).some((level) => level === effort)) throw new Error(`Pi model ${model} does not support effort ${effort}.`);
+        },
+        coordinator: {
+          deliver: async (body) => {
+            pi.sendMessage({ customType: "swarm-board", content: body, display: true }, { triggerTurn: true, deliverAs: "followUp" });
+          },
+          stop: async () => undefined,
+        },
+      });
+    } finally {
+      starting = false;
+    }
+    statusCtx = ctx;
+    offStatus = swarm.onEvent((event) => event.type === "roster" && footer());
+    footer();
+    setTools(true);
+    return swarm;
+  };
+
   const openUrl = async (url: string) => {
     const [cmd, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
     await pi.exec(cmd as string, args as string[], { timeout: 5_000 }).catch(() => undefined);
   };
 
   pi.on("session_start", async () => {
-    // Nothing survives a reload: keep the tools off until /swarm runs.
+    // Nothing survives a reload: keep the coordinator tools off until a swarm starts.
     if (!swarm) setTools(false);
   });
 
@@ -203,40 +241,14 @@ export default function swarmExtension(pi: ExtensionAPI) {
         return;
       }
       if (command.action !== "start") return;
-      if (swarm) {
-        ctx.ui.notify("A swarm is already open or starting. Use /swarm stop first.", "warning");
-        return;
-      }
+      let started: Swarm;
       try {
-        swarm = await Swarm.start({
-          goal: command.goal,
-          cwd: ctx.cwd,
-          pi: piInvocation(),
-          port: command.port,
-          ...command.limits,
-          coordinatorModel: modelSpec(ctx, pi.getThinkingLevel()),
-          validatePiEffort: (model, effort) => {
-            const slash = model.indexOf("/");
-            const entry = slash > 0 && ctx.modelRegistry.find(model.slice(0, slash), model.slice(slash + 1));
-            if (!entry) throw new Error(`Explicit Pi effort requires a known provider/model; ${model} was not found.`);
-            if (!getSupportedThinkingLevels(entry).some((level) => level === effort)) throw new Error(`Pi model ${model} does not support effort ${effort}.`);
-          },
-          coordinator: {
-            deliver: async (body) => {
-              pi.sendMessage({ customType: "swarm-board", content: body, display: true }, { triggerTurn: true, deliverAs: "followUp" });
-            },
-            stop: async () => undefined,
-          },
-        });
+        started = await startSwarm(command.goal, command, ctx);
       } catch (error: any) {
         ctx.ui.notify(`Could not start the swarm: ${error.message}`, "error");
         return;
       }
-      statusCtx = ctx;
-      offStatus = swarm.onEvent((event) => event.type === "roster" && footer());
-      footer();
-      setTools(true);
-      ctx.ui.notify(`Swarm ${swarm.id} started.\nUI: ${swarm.url}\nState: ${swarm.store.dir}`, "info");
+      ctx.ui.notify(`Swarm ${started.id} started.\nUI: ${started.url}\nState: ${started.store.dir}`, "info");
       const body = [
         `Coordinate a swarm for this goal. Split it into non-overlapping tracks and propose the workers, their briefs, and their handoffs with swarm_plan. The user approves the workflow before anything runs. After approval, end your turn; workers report back on the board with @coordinator.`,
         "",
@@ -282,6 +294,33 @@ export default function swarmExtension(pi: ExtensionAPI) {
       }
     }
   };
+
+  pi.registerTool({
+    name: "swarm_start",
+    label: "Swarm start",
+    description:
+      "Start a swarm: this session becomes the coordinator of named worker agents (Pi, Claude Code, Codex, or Antigravity CLI) that work in parallel and hand off to each other on a shared @mention board. Turns on swarm_plan and the other coordinator tools. No worker runs until the user approves the plan you propose next with swarm_plan.",
+    promptSnippet: "Start a swarm or team of worker agents that you coordinate; the user approves the plan before workers run",
+    promptGuidelines: [
+      "Use swarm_start when the user asks in any wording for a swarm, a team (for example an engineering team), several agents, or parallel workers to do a task, or writes /swarm inside a longer message. Do not ask them to type /swarm or to confirm first: they approve the plan before anything runs.",
+      "You may also use swarm_start on your own initiative when a task splits into several substantial, independent tracks. Do the work yourself when it is small or sequential, and do not start a swarm when the user only asks about swarms.",
+    ],
+    executionMode: "sequential",
+    parameters: Type.Object({
+      goal: Type.String({ description: "The goal, understandable without this conversation: the outcome, relevant context and constraints, and any roles, harnesses, models, or team size the user asked for" }),
+      maxWorkers: Type.Optional(Type.Integer({ minimum: 1, description: "Most workers that may exist at once. Omit for the user's default (normally 8)." })),
+      maxActive: Type.Optional(Type.Integer({ minimum: 1, description: "Most workers that may run at once. Omit for the user's default (normally 4)." })),
+    }),
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      if (!ctx.hasUI) throw new Error("A swarm needs a user to approve its plan, and this session has no UI.");
+      const goal = params.goal.trim();
+      if (!goal) throw new Error("Give the swarm a goal.");
+      const started = await startSwarm(goal, resolveLimits({ maxWorkers: params.maxWorkers, maxActive: params.maxActive }), ctx);
+      ctx.ui.notify(`Swarm ${started.id} started.\nUI: ${started.url}\nState: ${started.store.dir}`, "info");
+      // The system prompt gets these rules only from the next run on, so this run needs them in the result.
+      return text(`Swarm ${started.id} started; no workers are running yet. Propose them now with swarm_plan.\n\n${coordinatorRules(started)}`, { id: started.id, goal, limits: started.limits });
+    },
+  });
 
   pi.registerTool({
     name: "swarm_plan",

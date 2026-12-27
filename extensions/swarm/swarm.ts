@@ -69,29 +69,37 @@ export type SwarmCommand =
 
 const FLAGS: Record<string, keyof SwarmLimits | "port"> = { "--max-active": "maxActive", "--max-workers": "maxWorkers", "--max-wakes": "maxWakes", "--port": "port" };
 
+/** Limits and port from PI_SWARM_* with explicit values on top; throws on values out of range. */
+export function resolveLimits(explicit: Partial<Record<keyof SwarmLimits | "port", number>> = {}, env: NodeJS.ProcessEnv = process.env): { limits: Partial<SwarmLimits>; port?: number } {
+  const values: Partial<Record<keyof SwarmLimits | "port", number>> = {};
+  for (const key of Object.values(FLAGS)) {
+    const fromEnv = env[`PI_SWARM_${key.replace(/[A-Z]/g, (c) => "_" + c).toUpperCase()}`];
+    if (explicit[key] !== undefined) values[key] = explicit[key];
+    else if (fromEnv !== undefined && fromEnv !== "") values[key] = Number(fromEnv);
+  }
+  for (const [key, value] of Object.entries(values)) {
+    const min = key === "port" ? 0 : 1;
+    if (!Number.isInteger(value) || value! < min || (key === "port" && value! > 65535)) throw new Error(`Invalid ${key}: ${value}`);
+  }
+  const { port, ...limits } = values;
+  return { limits, port };
+}
+
 /** `/swarm <goal> [--max-active N] [--max-workers N] [--max-wakes N] [--port N]`, or `/swarm ui|tui|plan|status|stop`. Env: PI_SWARM_MAX_ACTIVE, ... */
 export function parseSwarmArgs(input: string, env: NodeJS.ProcessEnv = process.env): SwarmCommand {
   const text = input.trim();
   if (!text || text === "help") return { action: "help" };
   if (["ui", "tui", "plan", "status", "stop"].includes(text)) return { action: text as "ui" | "tui" | "plan" | "status" | "stop" };
   const values: Partial<Record<keyof SwarmLimits | "port", number>> = {};
-  for (const key of Object.values(FLAGS)) {
-    const fromEnv = env[`PI_SWARM_${key.replace(/[A-Z]/g, (c) => "_" + c).toUpperCase()}`];
-    if (fromEnv !== undefined && fromEnv !== "") values[key] = Number(fromEnv);
-  }
   const goal = text
     .replace(/(?:^|\s)(--max-active|--max-workers|--max-wakes|--port)(?:=|\s+)(\S+)/g, (_m, flag: string, value: string) => {
       values[FLAGS[flag]] = Number(value);
       return " ";
     })
     .trim();
-  for (const [key, value] of Object.entries(values)) {
-    const min = key === "port" ? 0 : 1;
-    if (!Number.isInteger(value) || value! < min || (key === "port" && value! > 65535)) throw new Error(`Invalid ${key}: ${value}`);
-  }
+  const resolved = resolveLimits(values, env);
   if (!goal) throw new Error("Give the swarm a goal: /swarm <goal>");
-  const { port, ...limits } = values;
-  return { action: "start", goal, limits, port };
+  return { action: "start", goal, ...resolved };
 }
 
 export function newSwarmId(now = new Date()): string {
