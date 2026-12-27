@@ -29,8 +29,13 @@ Add `--shared` to the link command to also share the five skills and the
 `~/.config/pi/{skills,prompts}` on the current machine, not `~/.pi/agent/`.
 It refuses conflicts. Use `node roam/link.mjs --remove --shared` to remove
 matching links only. `/hansei` still analyzes **Pi CLI** logs, not Roam transcripts.
-The Roam plugin and its [tests](./roam/swarm/#development) have their own
-npm workspace under `roam/`; they don't change the CLI's SDK or Node requirement.
+Swarm and its [tests](./roam/swarm/#development) have their own npm workspace
+under `roam/`; they don't change the CLI's SDK or Node requirement.
+
+[Claude Code Subscription](./roam/claude-code/) adds an optional Roam model
+provider using the host's Claude Code Pro or Max login. Install its dependencies
+in `roam/claude-code/`, add **that folder** in Plugins, then add the provider
+in a private workspace. Anyone with access to it can spend the host's quota.
 
 ## Opt into the long-running work rules
 

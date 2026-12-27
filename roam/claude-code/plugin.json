@@ -1,0 +1,11 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "ulvestuen.claudecode",
+  "title": "Claude Code Subscription",
+  "version": "0.1.0",
+  "description": "Use the local Claude Code subscription from an explicitly chosen Pi Roam workspace.",
+  "requires": [
+    "pi.providers"
+  ],
+  "icon": "computer"
+}
