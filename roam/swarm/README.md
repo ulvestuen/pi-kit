@@ -1,10 +1,9 @@
 # Swarm
 
-Coordinate native **Pi Roam** subagents with a plan you approve in the transcript
-or Inbox, a live handoff board and optional Git worktrees. The workers run on the
-session worker, using Roam's models, permissions, budget and subagent tabs.
-There is no second server or external agent process. For mixed Pi, Claude Code,
-Codex or Antigravity workers use the [Pi CLI extension](../../extensions/swarm/).
+Coordinate **Pi Roam subagents, Pi CLI, Claude Code, Codex and Antigravity** in
+the same plan. Approve the workflow in the transcript or Inbox, follow reports
+on a live board and optionally isolate changes in Git worktrees. No second
+Swarm server or [Pi CLI extension](../../extensions/swarm/) is required.
 
 ## Install
 
@@ -14,8 +13,9 @@ Use a local checkout on the machine running Pi Roam. Tested with Roam 1.12.0.
    pi-kit. Alternatively, from the repository root with the Roam CLI on PATH,
    run `pi-roam plugin install "$PWD/roam/swarm"`. Apply pending changes from
    Plugins. The plugin imports the running host's API; no build is required.
-2. Enable **Code mode** and **Subagents** for the session. You can now ask the
-   main agent to use Swarm without a slash command.
+2. Enable **Code mode** for the session, **Subagents** for Roam workers and
+   **bash** for CLI workers or worktrees. You can ask the main agent to use
+   Swarm without a slash command.
 3. Optional: from the repository root, run `node roam/link.mjs --apply` for
    `/swarm`. This is a Roam **prompt template**, not a global Pi CLI command.
    Enable Home folder templates and link it on the machine the session works
@@ -29,10 +29,50 @@ Try a read-only task first:
 /swarm Review the request parser and its tests independently, then reconcile the findings.
 ```
 
+## Choosing a harness
+
+Name the harnesses in your request, or set `harness` per worker in `run`:
+
+```text
+/swarm Have Pi CLI inspect the parser, Claude Code write tests, Codex review those tests, and Antigravity summarize the review.
+```
+
+| `harness` | Worker | Model when omitted | Executable override |
+| --- | --- | --- | --- |
+| `roam` or omitted | Built-in Roam subagent | Coordinator's model | — |
+| `pi` | Pi CLI | Pi CLI default | `SWARM_PI_BIN` |
+| `claude` | Claude Code | Claude Code default | `SWARM_CLAUDE_BIN` |
+| `codex` | Codex CLI | Codex default | `SWARM_CODEX_BIN` |
+| `agy` | Antigravity CLI | Antigravity default | `SWARM_AGY_BIN` |
+
+Install and sign in to the CLIs you need on the **session machine** (including
+remote sessions). The commands `pi`, `claude`, `codex` and `agy` must be on its
+bash `PATH`, or set the corresponding environment variable to one absolute
+executable path. No CLI is run to check availability before approval. There is
+no fallback to another harness. For a CLI, `model` is an optional string (Pi:
+`provider/model`; others: a native model ID or alias). Optional `effort` goes to
+Pi's `--thinking`, Codex's `model_reasoning_effort`, or `--effort` for Claude
+Code and Antigravity. Use values supported by your CLI and model.
+
+**CLI workers require `access: "shell"` and fresh context.** They run through
+Roam's bash tool. Once launched, their own sign-in, quota, settings and tools
+apply, not Roam's model budget or subagent allowlists. Pi runs in print mode,
+Claude Code and Antigravity in accept-edits mode, Codex in workspace-write mode.
+Antigravity needs [stream-json input and output](https://antigravity.google/docs/cli/headless/).
+No blanket permission bypass is requested. A CLI may run commands or access files
+outside the checkout. A read-only brief is not a restriction; use Roam `read`
+when you need the tool allowlist. Only approve trusted projects and inputs.
+
+Each CLI gets one non-interactive turn (up to an hour) with the goal, brief,
+checkout instructions and direct predecessors' reports on stdin. Its final
+`done` or `blocked` report goes on the board. Failed commands, truncated output
+or invalid reports fail the worker. CLIs have no Roam subagent tab, chat fork,
+board tools or interactive follow-up. Board notes don't go into CLI prompts.
+
 ## Running a plan
 
 Each `run` gets a new approval request. Open **Review swarm** to see each brief,
-access level, model, context, checkout and dependencies. A session Editor or
+harness, access level, model, effort, context, checkout and dependencies. A session Editor or
 Admin can start or decline. If a brief needs changing, decline, describe the
 change and ask for a new plan. No worker, board or Git operation starts through
 `run` before approval. This gate doesn't change the permission to use other
@@ -41,7 +81,7 @@ Roam tools outside Swarm.
 On approval, Swarm creates a board **in the session** and asks Roam to open it.
 The board shows progress, reports, branches, folders and notes. Participants
 can post; viewers can read. Notes don't wake workers. Use Roam's subagent tabs
-to watch, message or stop individual workers. Each is named `sw-<run>-<name>`.
+to watch, message or stop built-in Roam workers, named `sw-<run>-<name>`.
 The coordinator waits for the run; workers should give a `blocked` report if
 they need a decision rather than waiting for the coordinator to reply.
 
@@ -54,7 +94,7 @@ return await tools.ulvestuen__swarm__board__run({
   workers: [
     { name: "spec", access: "read", brief: "Identify required edge cases in the spec." },
     { name: "tests", access: "edit", workspace: "worktree", brief: "Write parser tests." },
-    { name: "verify", access: "shell", after: ["spec", "tests"], workspace: "@tests",
+    { name: "verify", harness: "codex", access: "shell", after: ["spec", "tests"], workspace: "@tests",
       brief: "Run the tests in the writer's checkout. Compare against the spec report." },
   ],
 });
@@ -70,10 +110,10 @@ return await tools.ulvestuen__swarm__board__run({
   succeed. Their structured reports are included in its brief. A failure or a
   `blocked` reply skips downstream tasks, not independent branches. The final
   status is `done`, `incomplete` or `declined`.
-- Each worker defaults to fresh context and the coordinator's model. `fork`
+- Roam workers default to fresh context and the coordinator's model. `fork`
   includes the prior conversation, up to before this turn. An explicit `model`
   uses Roam's `{ provider, model, thinking }` (the provider is a Roam provider ID).
-- `read` requests file reading; `edit` also requests write and edit; `shell`
+- For Roam, `read` requests file reading; `edit` also requests write and edit; `shell`
   also requests bash, which can execute arbitrary commands. Roam's enabled
   tools and policies still apply. All profiles include the board, native
   coordination and a structured `reply`. These are **not sandboxes**.
@@ -112,7 +152,7 @@ From the repository root with **Node 26.15.1+** and npm:
 cd roam
 npm ci --ignore-scripts
 npm run check       # TypeScript and pi-roam plugin check
-npm test            # scheduler + real isolated Roam server, scripted models and temporary Git repo
+npm test            # scheduler, migration, isolated Roam server, scripted models, fake CLIs and temporary Git repo
 npm run test:page   # real browser; set CHROMIUM_BIN if Chrome/Chromium isn't found
 ```
 

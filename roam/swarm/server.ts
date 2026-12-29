@@ -3,7 +3,11 @@ import { serveRequestTypes, thingServer } from "@earendil-works/pi-roam/v1/serve
 import { Approval, Board, type Event, Log, Plan } from "./contract.ts";
 import { swarm } from "./plugin.ts";
 
-const Plans = swarm.thingValue(Board, "plans", { version: 1, schema: union([Plan, nul()]), empty: null });
+const Plans = swarm.thingValue(Board, "plans", {
+  version: 2, schema: union([Plan, nul()]), empty: null,
+  // All v1 workers are implicit Roam workers. Never reinterpret a saved plan as a CLI invocation.
+  migrate: (old) => old as Plan | null,
+});
 const Activity = swarm.thingValue(Board, "activity", { version: 1, schema: Log, empty: [] });
 
 export default defineFacet((host, self) => {

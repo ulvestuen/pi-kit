@@ -13,10 +13,12 @@ Pi agent
 
 ## Pi Roam (opt in)
 
-[Swarm for Pi Roam](./roam/swarm/) runs an approved dependency graph on
-Roam's **native subagents**. It adds an approval card, a shared board, bounded
-concurrency, per-worker access and optional Git worktrees. It is separate
-from the CLI `/swarm` extension; installing pi-kit in normal Pi doesn't enable it.
+[Swarm for Pi Roam](./roam/swarm/) coordinates **Roam subagents** (default)
+and [Pi CLI, Claude Code, Codex or Antigravity workers](./roam/swarm/#choosing-a-harness)
+in one approved plan with a live board, bounded concurrency and optional Git
+worktrees. CLI workers need shell access and use their own accounts. The Roam
+plugin is separate from the CLI `/swarm` extension; installing pi-kit in normal
+Pi doesn't enable it.
 
 1. In Roam's **Plugins → Add plugin**, select the local folder `roam/swarm/`
    in this checkout, not the repository root. Apply the change.

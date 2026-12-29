@@ -4,9 +4,12 @@ import {
   CallSplitIcon, ErrorLine, requestForm, useAction, type RequestFormProps, thingPage, type ThingViewProps, useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
+import { isCli } from "./cli.ts";
 import { Approval, Board, BoardView, type Event, type Plan } from "./contract.ts";
 import { messages } from "./messages.ts";
 import css from "./swarm.module.css";
+
+const harnesses = { roam: "Pi Roam", pi: "Pi CLI", claude: "Claude Code", codex: "Codex", agy: "Antigravity (agy)" };
 
 function Workflow({ plan, log }: { plan: Plan; log?: Event[] }) {
   const { t } = useMessages(messages);
@@ -18,13 +21,15 @@ function Workflow({ plan, log }: { plan: Plan; log?: Event[] }) {
         return (
           <article className={css.card} key={worker.name}>
             <div className={css.row}>
-              <strong>@{worker.name}</strong>
+              <strong>@{worker.name} · {harnesses[worker.harness ?? "roam"]}</strong>
               {log && state !== "note" && <span className={css.badge} data-state={state}>{t(state ?? "pending")}</span>}
             </div>
             {!!worker.after?.length && <div>{t("after")} · {worker.after.map((n) => `@${n}`).join(" + ")}</div>}
             <div className={css.meta}>
-              {worker.access} · {worker.workspace ?? "inherit"} · {worker.context ?? "fresh"} · {worker.model ?
-                `${worker.model.provider} / ${worker.model.model} (${worker.model.thinking})` : t("inherited")}
+              {worker.access} · {worker.workspace ?? "inherit"} · {worker.context ?? "fresh"} · {typeof worker.model === "object" ?
+                `${worker.model.provider} / ${worker.model.model} (${worker.model.thinking})` :
+                worker.model ?? (isCli(worker) ? t("cliDefault") : t("inherited"))}
+              {worker.effort && ` (${worker.effort})`}
             </div>
             <div className={css.text}>{worker.brief}</div>
           </article>
@@ -41,7 +46,8 @@ function Review(form: RequestFormProps<Plan, { allow: boolean }>) {
   return (
     <div className={css.flow}>
       <strong className={css.text}>{form.input.goal}</strong>
-      <div>{t("access")}</div>
+      {form.input.workers.some((w) => !isCli(w)) && <div>{t("access")}</div>}
+      {form.input.workers.some(isCli) && <strong>{t("cliAccess")}</strong>}
       {form.input.workers.some((w) => w.workspace === "worktree") && <strong>{t("git")}</strong>}
       <Workflow plan={form.input} />
       {form.failed && <span role="alert">{t("error")}</span>}

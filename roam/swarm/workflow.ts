@@ -1,5 +1,6 @@
-// Pure orchestration: no CLI workers, process-local registry or model calls. The Roam adapter
-// supplies the operations, including Git on the *session's* machine, not the plugin server.
+// Pure orchestration. The Roam adapter supplies the operations, including Git and CLI workers
+// on the *session's* machine, not the plugin server.
+import { validateHarness } from "./cli.ts";
 import type { Event, Plan, Worker } from "./contract.ts";
 
 export type Checkout = { folder: string; branch: string };
@@ -24,6 +25,7 @@ export function validate(plan: Plan): Map<string, string> {
     if (!NAME.test(w.name) || ["main", "coordinator", "human", "system", "all"].includes(w.name))
       throw new Error(`Invalid or reserved worker name: ${w.name}`);
     if (!w.brief.trim()) throw new Error(`Missing brief for ${w.name}.`);
+    validateHarness(w);
     if (visiting.has(w.name)) throw new Error(`Dependency cycle at ${w.name}.`);
     visiting.add(w.name);
     const after = w.after ?? [];

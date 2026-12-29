@@ -1,7 +1,8 @@
 // Real test server and session worker, scripted providers only. No live credentials or production Pi.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,12 +20,40 @@ import { Board } from "../contract.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-it("parks for a real decision, then delegates to native subagents and persists their reports", async (t) => {
+it("gates mixed Roam and CLI workers, sharing checkouts and reports across the handoffs", async (t) => {
+  // Only fixtures can be reached, including when a CLI falls back to PATH instead of its override.
+  const bin = mkdtempSync(join(tmpdir(), "swarm bin "));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  function setEnv(key: string, value: string) {
+    const original = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (original === undefined) delete process.env[key]; else process.env[key] = original; });
+  }
+  setEnv("PATH", `${bin}:${process.env.PATH}`);
+  for (const name of ["pi", "codex", "claude", "agy"]) {
+    const executable = join(bin, name);
+    setEnv(`SWARM_${name.toUpperCase()}_BIN`, executable);
+    writeFileSync(executable, `#!/bin/sh
+set -eu
+log="$0-$PI_SWARM_NAME"
+pwd -P > "$log.cwd"
+printf '%s\\n' "$@" > "$log.args"
+cat > "$log.stdin"
+echo 'private diagnostics' >&2
+case "$PI_SWARM_NAME" in
+  broken) echo 'private failure'; exit 1 ;;
+  last)
+    echo '{"event":"step_update","step_update":{}}'
+    printf '%s\\n' '{"event":"result","result":{"status":"SUCCESS","response":"{\\"status\\":\\"blocked\\",\\"report\\":\\"Needs review\\"}"}}' ;;
+  *) echo '{"status":"done","report":"${name} finished"}' ;;
+esac
+`, { mode: 0o700 });
+  }
   const server = await testServer({ plugins: [root, TEST_MODEL_PROVIDER] }, context);
   t.after(() => server.close(context));
   const person = await owner(server, context);
   const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-  const folder = join(server.home, "git project");
+  const folder = join(server.home, "git project's folder");
   mkdirSync(folder);
   const git = (...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: folder });
   git("init", "-q");
@@ -52,7 +81,14 @@ it("parks for a real decision, then delegates to native subagents and persists t
   const model = { provider: worker, model: ids.model("faux-1"), thinking: "off" } as const;
   const plan = { goal: "Review a change", workers: [
     { name: "builder", brief: "Build", access: "edit", workspace: "worktree", model: { ...model, provider: builder } },
-    { name: "reviewer", brief: "Verify", access: "read", workspace: "@builder", model, after: ["builder"] },
+    { name: "check", harness: "codex", brief: "Check 'quotes' $(touch injected)\nSWARM_TASK\n`touch injected`", access: "shell",
+      after: ["builder"], workspace: "@builder", model: "gpt-test", effort: "high" },
+    { name: "reviewer", brief: "Verify", access: "read", workspace: "@check", model, after: ["builder", "check"] },
+    { name: "notes", harness: "pi", brief: "Write notes", access: "shell", after: ["reviewer"], model: "local/test", effort: "low" },
+    { name: "proof", harness: "claude", brief: "Proofread", access: "shell", after: ["notes"], model: "sonnet", effort: "medium" },
+    { name: "last", harness: "agy", brief: "Confirm", access: "shell", after: ["proof"] },
+    { name: "skip", harness: "pi", brief: "Won't start", access: "shell", after: ["last"] },
+    { name: "broken", harness: "codex", brief: "Fail", access: "shell", after: ["proof"] },
   ] };
   const code = `
     const outcome = await tools.ulvestuen__swarm__board__run(${JSON.stringify(plan)});
@@ -87,6 +123,8 @@ it("parks for a real decision, then delegates to native subagents and persists t
           const [request] = (await inbox.actionablePage({ limit: 1 }, ctx)).rows;
           if (request) {
             assert.deepEqual((await until(agent.subagents, () => true, ctx)).rows, []);
+            assert.equal(existsSync(join(bin, "codex-check.stdin")), false);
+            assert.equal(git("branch", "--list", "swarm/*").toString(), "");
             const card = await ctx.get(Request, { request: request.request });
             if (allow) await card.answer!({ answer: { allow: true } }, ctx);
             else await card.decline!({}, ctx);
@@ -108,10 +146,31 @@ it("parks for a real decision, then delegates to native subagents and persists t
         return;
       }
       const board = await ctx.get(Board.contract, { workspace: session, thing: idOf(Board, found[0]!)! });
-      const { log } = await board.readBoard!({}, ctx);
+      const { log, plan: stored } = await board.readBoard!({}, ctx);
+      assert.deepEqual(stored, plan);
       assert.deepEqual(log.map((e) => `${e.who}:${e.status}`), [
-        "builder:running", "builder:done", "reviewer:running", "reviewer:done", "coordinator:note",
+        "builder:running", "builder:done", "check:running", "check:done", "reviewer:running", "reviewer:done",
+        "notes:running", "notes:done", "proof:running", "proof:done", "last:running", "last:blocked",
+        "skip:skipped", "broken:running", "broken:failed", "coordinator:note",
       ]);
+      const file = (name: string) => readFileSync(join(bin, name), "utf8").trim();
+      assert.equal(file("codex-check.cwd"), log[0]!.folder);
+      assert.equal(file("pi-notes.cwd"), realpathSync(folder));
+      assert.match(file("codex-check.stdin"), /Draft ready for review/);
+      assert.match(file("codex-check.stdin"), /\$\(touch injected\)/);
+      assert.equal(existsSync(join(log[0]!.folder!, "injected")), false);
+      assert.match(file("pi-notes.stdin"), /Reviewed\./);
+      assert.match(file("claude-proof.stdin"), /pi finished/);
+      const agy = JSON.parse(file("agy-last.stdin"));
+      assert.equal(agy.event, "user");
+      assert.match(agy.message.content, /claude finished/);
+      assert.match(file("codex-check.args"), /^exec\n.*--model\ngpt-test\n-c\nmodel_reasoning_effort="high"\n-$/s);
+      assert.match(file("pi-notes.args"), /--print\n--no-session\n--model\nlocal\/test\n--thinking\nlow/);
+      assert.match(file("claude-proof.args"), /--model\nsonnet\n--effort\nmedium/);
+      assert.match(file("agy-last.args"), /--input-format\nstream-json\n--output-format\nstream-json/);
+      assert.doesNotMatch(file("agy-last.args"), /--model|--effort/);
+      assert.equal(existsSync(join(bin, "pi-skip.stdin")), false);
+      assert.doesNotMatch(JSON.stringify(log), /private diagnostics|private failure/);
       assert.match(log[0]!.branch!, /^swarm\/[a-f0-9]{12}\/builder$/);
       assert.equal(log[0]!.folder, log[2]!.folder);
       assert.equal(git("-C", log[0]!.folder!, "branch", "--show-current").toString().trim(), log[0]!.branch);
@@ -127,6 +186,7 @@ it("parks for a real decision, then delegates to native subagents and persists t
           const peer = await ctx.get(AgentConversation, { session, conversation: row.conversation });
           const history = await until(withTicks(peer, "read")!.view, (now) => now !== null, ctx);
           assert.match(JSON.stringify(history), /Draft ready for review/);
+          assert.match(JSON.stringify(history), /codex finished/);
           assert.match(JSON.stringify(history), /worktree only/);
         }
       }

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "UNLICENSED",
-  "description": "Approve a workflow, coordinate native Roam subagents and follow their handoffs on a live board.",
+  "description": "Approve and coordinate Roam, Pi CLI, Claude Code, Codex and Antigravity workers on a live board.",
   "keywords": [
     "pi-roam-plugin"
   ],

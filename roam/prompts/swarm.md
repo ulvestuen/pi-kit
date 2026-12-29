@@ -1,10 +1,17 @@
 ---
-description: Propose a workflow for approval, then coordinate native Pi Roam subagents
+description: Approve a swarm of Roam, Pi CLI, Claude Code, Codex or Antigravity workers
 argument-hint: "<goal>"
 ---
 Use pi-kit's native Roam Swarm plugin to accomplish the goal below. If the goal
 is empty, ask for one. If `api("ulvestuen__swarm__board")` is unavailable,
 explain how to install `roam/swarm` from pi-kit; do not substitute other agents.
+
+Default to native Roam subagents. When requested, set each worker's `harness`
+to `pi` (Pi CLI), `claude` (Claude Code), `codex` or `agy` (Antigravity).
+CLI workers need `access: "shell"` and fresh context, use their own accounts
+and accept an optional string `model` and `effort`. Put any read-only task
+constraints in the brief; if shell access is unacceptable, ask rather than
+switching harnesses. Never substitute a harness without asking.
 
 Inspect just enough context to propose self-contained briefs. Use the board's
 `run` tool in a script of its own without a timeout. Let its approval card gate

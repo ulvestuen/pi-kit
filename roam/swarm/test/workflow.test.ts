@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { cliReport } from "../cli.ts";
 import type { Event, Worker } from "../contract.ts";
 import { type Operations, schedule, validate, worktreeCommand } from "../workflow.ts";
 
@@ -26,6 +27,31 @@ it("validates the whole graph before checkout or delegation", async () => {
     assert.deepEqual(events, []);
   }
   assert.throws(() => validate({ goal: " ", workers: [worker("a")] }));
+});
+
+it("rejects unsupported harness settings before approval instead of widening access or substituting", () => {
+  for (const settings of [
+    { harness: "unknown" }, { harness: "pi", access: "read" }, { harness: "codex", access: "edit" },
+    { harness: "claude", context: "fork" }, { harness: "agy", model: { provider: "x", model: "y", thinking: "off" } },
+    { harness: "pi", model: "--extension" }, { harness: "codex", model: "test; echo" },
+    { harness: "claude", effort: "off" }, { harness: "roam", effort: "low" }, { model: "cli-id" },
+  ]) {
+    const w = { ...worker("check"), access: "shell", ...settings } as Worker;
+    assert.throws(() => validate({ goal: "review", workers: [w] }));
+  }
+});
+
+it("accepts only a complete, bounded CLI handoff and never copies diagnostics into an error", () => {
+  const answer = JSON.stringify({ status: "done", report: "ok" });
+  assert.deepEqual(cliReport("pi", answer), done);
+  assert.deepEqual(cliReport("claude", "```json\n" + answer + "\n```"), done);
+  for (const text of ["", "private diagnostics", "{}", "null", answer + answer,
+    JSON.stringify({ status: "done", report: " " }), JSON.stringify({ status: "done", report: "x".repeat(4001) }),
+    JSON.stringify({ status: "success", report: "wrong status" })]) {
+    assert.throws(() => cliReport("codex", text), { message: "codex did not return a valid Swarm report." });
+  }
+  const event = { event: "result", result: { status: "ERROR", response: answer } };
+  assert.throws(() => cliReport("agy", JSON.stringify(event)), /valid Swarm report/);
 });
 
 it("fills open slots without waiting for slow siblings, then joins all reports in declared order", async () => {
