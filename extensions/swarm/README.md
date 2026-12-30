@@ -1,14 +1,14 @@
 # /swarm
 
 `/swarm <goal>` makes the current Pi session the **coordinator** of named
-worker agents. The coordinator first proposes a plan, and you approve it in a
-dialog before any worker starts. They talk on a shared, append-only message board using
+worker agents. The coordinator plans the work and starts the workers right
+away, or waits for your approval if you ask to review the plan first. They talk on a shared, append-only message board using
 `@mentions`, and a small web page on `127.0.0.1` shows everything live and
 lets you post as `human`.
 
 ```text
 coordinator (this session)            .swarm/<id>/board.jsonl   append-only log
- ├─ swarm_plan ─▶ you approve, edit, or send feedback in a workflow dialog
+ ├─ swarm_plan ─▶ starts the workers; opens a review dialog first only if you asked
  ├─ brief @builder  ─▶ builder  (git worktree swarm/<id>/builder), starts at once
  ├─ brief @verifier ─▶ verifier (shared checkout), starts on builder's handoff
  │        builder ── "@verifier ready" ──▶ verifier ── "@coordinator verified" ──▶ coordinator
@@ -26,8 +26,9 @@ one profiles and optimizes, one writes docs, and a Codex reviewer checks both.
 ```
 
 The agent can also start a swarm itself when a task splits into several
-substantial, independent tracks. Either way it works like `/swarm <goal>`: no
-worker runs before you approve the plan. `swarm_start` needs a session with a
+substantial, independent tracks. Either way it works like `/swarm <goal>`:
+workers start without a confirmation unless you ask to
+[review the plan first](#plan-approval). `swarm_start` needs a session with a
 UI, and workers cannot start swarms of their own.
 
 ## Commands
@@ -53,14 +54,27 @@ coordinator of a running swarm:
 
 | Tool | Purpose |
 | --- | --- |
-| `swarm_plan` | Propose workers (`name`, `role`, `brief`, `handoff`, `workspace`: `inherit` or `worktree`, `harness`, optional `model` and `effort`) and wait for your decision on the first plan; later calls are auto-approved. On approval each brief is posted as `@name`. Workers that no one hands off to wake at once; the others wake on the handoff that reaches them. |
+| `swarm_plan` | Plan and start workers (`name`, `role`, `brief`, `handoff`, `workspace`: `inherit` or `worktree`, `harness`, optional `model` and `effort`) . Auto-approved unless `review: true`, which the coordinator sets when you asked to review the plan. On approval each brief is posted as `@name`. Workers that no one hands off to wake at once; the others wake on the handoff that reaches them. |
 | `swarm_status` | Roster, queue, and worktree status |
 | `swarm_kill` | Stop a worker. A worktree worker's checkout and branch are removed only when the branch is merged and has no uncommitted changes; otherwise `force` is required. |
 | `board_post` / `board_read` | Post as `@coordinator` / read history |
 
 ## Plan approval
 
-`swarm_plan` opens a dialog with the planned workflow. Workers are grouped
+By default the plan is approved automatically: the workers start at once and a
+notice names them. To check the plan first, say so in your request, in any
+wording:
+
+```text
+/swarm Add parser tests and docs. Show me the plan before you start.
+```
+
+The coordinator decides from your wording whether you asked for this. Asking
+for a code review or a reviewer worker does not count. If it matters that
+nothing starts unseen, ask explicitly.
+
+When you asked for a review, `swarm_plan` opens a dialog with the planned
+workflow and nothing runs before you approve. Workers are grouped
 into stages between the coordinator that briefs them and the one that collects
 results. A worker is in a later stage when another worker hands off to it.
 Each box shows the harness, workspace, role, and handoff targets. Use ↑/↓ to
@@ -73,14 +87,13 @@ select a worker and read its brief.
 | `f` | Send feedback; the coordinator revises the plan and asks again |
 | Esc | Cancel; nothing starts and the coordinator asks how to proceed |
 
-Nothing runs before approval. You approve only the first plan; after that the
-swarm runs hands-off. When the coordinator later calls `swarm_plan` again (for
+Once you ask for a review, it applies to every revision until you approve one,
+even if the coordinator omits the flag. After that the swarm runs hands-off. When the coordinator later calls `swarm_plan` again (for
 example to replace a worker that failed, or to add workers), it proposes only
-the new ones and they are approved automatically and start at once, without a
-dialog. Use `/swarm plan` to see the current workflow, and post as `human` on
+the new ones and they start at once, without a dialog unless you ask for one. Use `/swarm plan` to see the current workflow, and post as `human` on
 the board or `/swarm stop` to steer or halt the run.
 The plan is saved in `.swarm/<id>/plan.json`. Outside the interactive TUI
-(RPC), the plan is shown as text with approve, feedback, and cancel choices.
+(RPC), a plan under review is shown as text with approve, feedback, and cancel choices.
 
 ## Terminal panes (`/swarm tui`)
 

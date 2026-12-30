@@ -266,6 +266,8 @@ describe("swarm_start", () => {
     const commands = new Map<string, any>();
     const handlers = new Map<string, any>();
     const notices: string[] = [];
+    const reviews: string[] = [];
+    const choices: string[] = [];
     let active: string[] = [];
     swarmExtension({
       on: (name: string, handler: any) => handlers.set(name, handler),
@@ -280,9 +282,9 @@ describe("swarm_start", () => {
       sendUserMessage() {},
       sendMessage() {},
     } as any);
-    const ctx = { cwd, hasUI, mode: "rpc", isIdle: () => true, ui: { notify: (m: string) => notices.push(m), setStatus() {}, select: async () => "Cancel" } } as any;
+    const ctx = { cwd, hasUI, mode: "rpc", isIdle: () => true, ui: { notify: (m: string) => notices.push(m), setStatus() {}, select: async (title: string) => { reviews.push(title); return choices.shift() ?? "Cancel"; }, input: async () => "split it" } } as any;
     const call = (name: string, params: any) => tools.get(name).execute("id", params, undefined, undefined, ctx);
-    return { tools, commands, handlers, notices, ctx, call, active: () => active };
+    return { tools, commands, handlers, notices, reviews, choices, ctx, call, active: () => active };
   }
 
   it("is the only swarm tool active before a swarm, and starts one with the coordinator rules in its result", async () => {
@@ -299,8 +301,7 @@ describe("swarm_start", () => {
       assert.equal(result.details.limits.maxWorkers, 3);
       assert.match(result.content[0].text, /You are @coordinator[\s\S]*swarm_plan/);
       assert.deepEqual(x.active(), ["swarm_start", ...SWARM_TOOLS]);
-      // The user still reviews the first plan.
-      const plan = await x.call("swarm_plan", { workers: [{ name: "builder", brief: "build" }] });
+      const plan = await x.call("swarm_plan", { review: true, workers: [{ name: "builder", brief: "build" }] });
       assert.match(plan.content[0].text, /cancelled the plan[\s\S]*No workers were started/i);
       await assert.rejects(x.call("swarm_start", { goal: "again" }), /already open/);
       await x.commands.get("swarm").handler("again", x.ctx);
@@ -311,6 +312,44 @@ describe("swarm_start", () => {
       await x.handlers.get("session_shutdown")();
     }
   });
+
+  /** Workers run fake-pi.mjs: piInvocation() re-runs argv[1], which is this test file otherwise. */
+  async function withFakePi(run: (x: ReturnType<typeof load>) => Promise<void>) {
+    const script = process.argv[1];
+    process.argv[1] = join(HERE, "fake-pi.mjs");
+    const x = load(gitRepo());
+    try {
+      await x.call("swarm_start", { goal: "g" });
+      await run(x);
+    } finally {
+      await x.handlers.get("session_shutdown")();
+      process.argv[1] = script!;
+    }
+  }
+
+  it("approves plans automatically when no review was requested", () => withFakePi(async (x) => {
+    const first = await x.call("swarm_plan", { workers: [{ name: "builder", brief: "build" }] });
+    assert.match(first.content[0].text, /approved automatically[\s\S]*Started: @builder/);
+    assert.equal(first.details.autoApproved, true);
+    const later = await x.call("swarm_plan", { review: false, workers: [{ name: "docs", brief: "write" }] });
+    assert.match(later.content[0].text, /Started: @docs/);
+    assert.deepEqual(x.reviews, []);
+    assert.match(x.notices.at(-1)!, /auto-approved: started @docs/);
+  }));
+
+  it("keeps a requested review in force until the user approves, then runs hands-off", () => withFakePi(async (x) => {
+    x.choices.push("Send feedback to the coordinator", "Cancel", "Approve and start");
+    const workers = [{ name: "builder", brief: "build" }];
+    const feedback = await x.call("swarm_plan", { review: true, workers });
+    assert.match(feedback.content[0].text, /asks for changes:\s+split it[\s\S]*No workers were started/);
+    // The coordinator cannot skip the review by dropping the flag from a revised plan.
+    assert.match((await x.call("swarm_plan", { workers })).content[0].text, /cancelled the plan/);
+    const approved = await x.call("swarm_plan", { review: false, workers });
+    assert.match(approved.content[0].text, /The user approved plan r3[\s\S]*Started: @builder/);
+    assert.equal(x.reviews.length, 3);
+    await x.call("swarm_plan", { workers: [{ name: "docs", brief: "write" }] });
+    assert.equal(x.reviews.length, 3, "later workers need no review");
+  }));
 
   it("refuses without a UI and is not offered to workers", async () => {
     const x = load(tmp(), false);
@@ -794,13 +833,11 @@ describe("swarm plan", () => {
       const proposed = await swarm.proposePlan(plan);
       assert.equal(proposed.status, "proposed");
       assert.equal(swarm.liveMembers().length, 0, "nothing runs before approval");
-      assert.equal(swarm.planApproved, false, "the first plan needs the user's review");
       assert.equal(JSON.parse(readFileSync(join(swarm.store.dir, "plan.json"), "utf8")).revision, 1);
       const result = await swarm.approvePlan(proposed);
       assert.equal(result.error, undefined);
       assert.deepEqual(result.added.map((m) => m.name), ["builder", "docs", "verifier"]);
       assert.equal(swarm.plan!.status, "approved");
-      assert.equal(swarm.planApproved, true, "later amendments are auto-approved");
       assert.deepEqual(events, ["proposed", "approved"]);
       // The verifier's brief is on the board, but it waits for the builder's handoff.
       const verifierBrief = swarm.store.messages().find((m) => m.kind === "brief" && m.mentions[0] === "verifier")!;

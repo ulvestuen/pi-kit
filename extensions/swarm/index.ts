@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { piInvocation } from "./driver.ts";
 import { closePanes, openPanes, tuiHost, viewerCommand, type SwarmPanes } from "./panes.ts";
-import { describePlan, type PlanInput } from "./plan.ts";
+import { describePlan, type PlanInput, type SwarmPlan } from "./plan.ts";
 import { planToText, showPlanDialog, textToPlan } from "./plan-dialog.ts";
 import { COORDINATOR } from "./router.ts";
 import { parseSwarmArgs, resolveLimits, Swarm, type SwarmLimits } from "./swarm.ts";
@@ -35,12 +35,17 @@ const HELP = [
   "/swarm stop    stop workers and the web UI; report unmerged worktrees",
 ].join("\n");
 
+/** When the coordinator must ask for plan approval. The model judges the wording; a keyword match would confuse "review the diff" with this. */
+const REVIEW_RULE =
+  "Set review: true in swarm_plan only when the user explicitly asked, in any wording or language, to see, review, or approve the plan before the swarm runs. Asking for reviewers or for a review of code or results is not such a request, and neither is your own caution. Otherwise omit it and do not ask for approval.";
+
 export function coordinatorRules(swarm: Pick<Swarm, "id" | "goal" | "limits">): string {
   return [
     `You are @coordinator of Pi swarm ${swarm.id}. Goal: ${swarm.goal}`,
-    "- Split the goal into a few non-overlapping tracks with clear owners and done criteria, and propose all workers at once with swarm_plan. The user reviews the workflow in a dialog and approves, edits, or sends feedback; nothing runs before approval. Approved workers are spawned and briefed on the board.",
+    "- Split the goal into a few non-overlapping tracks with clear owners and done criteria, and propose all workers at once with swarm_plan. The plan is approved automatically and its workers are spawned and briefed on the board at once.",
+    `- ${REVIEW_RULE} Then nothing runs until the user approves the plan in a dialog, where they can also edit it or send feedback.`,
     "- Give every planned worker a handoff list: the members it reports to when done (a peer such as verifier, or coordinator). Workers that receive a handoff start when it arrives; the others start at once.",
-    "- The user reviews only the first plan. Once it is approved the swarm runs hands-off: to recover from errors or add workers later, call swarm_plan again with only the new workers; it is approved automatically and starts them at once. Do not wait for or ask the user.",
+    "- Once a plan is approved the swarm runs hands-off: to recover from errors or add workers later, call swarm_plan again with only the new workers; they start at once. Do not wait for or ask the user.",
     '- Use workspace "worktree" for every worker that edits files in parallel with others; use "inherit" (shared checkout) for readers, reviewers, and verifiers. A worktree is not a sandbox.',
     "- Default to Pi. For native Claude Code, Codex, or Antigravity CLI, select claude, codex, or agy respectively. Ask before substituting another harness or provider.",
     "- Wire collaboration in the briefs too: say who hands work to whom (for example builder → @verifier → @coordinator).",
@@ -67,6 +72,8 @@ export default function swarmExtension(pi: ExtensionAPI) {
 
   let swarm: Swarm | null = null;
   let starting = false;
+  /** The user asked to review the plan and has not approved one since; revised plans stay gated even without the flag. */
+  let reviewPending = false;
   let statusCtx: ExtensionContext | null = null;
   let offStatus: (() => void) | null = null;
   let panes: SwarmPanes | null = null;
@@ -140,6 +147,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
     } finally {
       starting = false;
     }
+    reviewPending = false;
     statusCtx = ctx;
     offStatus = swarm.onEvent((event) => event.type === "roster" && footer());
     footer();
@@ -250,7 +258,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       }
       ctx.ui.notify(`Swarm ${started.id} started.\nUI: ${started.url}\nState: ${started.store.dir}`, "info");
       const body = [
-        `Coordinate a swarm for this goal. Split it into non-overlapping tracks and propose the workers, their briefs, and their handoffs with swarm_plan. The user approves the workflow before anything runs. After approval, end your turn; workers report back on the board with @coordinator.`,
+        `Coordinate a swarm for this goal. Split it into non-overlapping tracks and propose the workers, their briefs, and their handoffs with swarm_plan. ${REVIEW_RULE} Once the workers have started, end your turn; workers report back on the board with @coordinator.`,
         "",
         `Goal: ${command.goal}`,
       ].join("\n");
@@ -295,24 +303,33 @@ export default function swarmExtension(pi: ExtensionAPI) {
     }
   };
 
+  /** The swarm_plan result once a plan is approved, by the user or automatically. */
+  const planStarted = (heading: string, plan: Pick<SwarmPlan, "summary" | "workers">, result: Awaited<ReturnType<Swarm["approvePlan"]>>, autoApproved: boolean) => {
+    const lines = [heading, describePlan({ summary: plan.summary, workers: plan.workers })];
+    lines.push("", `Started: ${result.added.map((m) => `@${m.name} (${m.harness}, ${m.workspace}${m.branch ? " " + m.branch : ""})`).join(", ") || "none"}.`);
+    if (result.error) lines.push(`Stopped at a worker that could not start — ${result.error}. Fix it and propose the remaining workers with swarm_plan.`);
+    else lines.push("Briefs are on the board. Workers that wait for a handoff start when it arrives. End your turn now.");
+    return text(lines.join("\n"), { plan: result.plan, added: result.added, error: result.error, autoApproved });
+  };
+
   pi.registerTool({
     name: "swarm_start",
     label: "Swarm start",
     description:
-      "Start a swarm: this session becomes the coordinator of named worker agents (Pi, Claude Code, Codex, or Antigravity CLI) that work in parallel and hand off to each other on a shared @mention board. Turns on swarm_plan and the other coordinator tools. No worker runs until the user approves the plan you propose next with swarm_plan.",
-    promptSnippet: "Start a swarm or team of worker agents that you coordinate; the user approves the plan before workers run",
+      "Start a swarm: this session becomes the coordinator of named worker agents (Pi, Claude Code, Codex, or Antigravity CLI) that work in parallel and hand off to each other on a shared @mention board. Turns on swarm_plan and the other coordinator tools. Workers start when you call swarm_plan next; the user approves the plan first only if they asked to.",
+    promptSnippet: "Start a swarm or team of worker agents that you coordinate",
     promptGuidelines: [
-      "Use swarm_start when the user asks in any wording for a swarm, a team (for example an engineering team), several agents, or parallel workers to do a task, or writes /swarm inside a longer message. Do not ask them to type /swarm or to confirm first: they approve the plan before anything runs.",
+      "Use swarm_start when the user asks in any wording for a swarm, a team (for example an engineering team), several agents, or parallel workers to do a task, or writes /swarm inside a longer message. Do not ask them to type /swarm or to confirm first.",
       "You may also use swarm_start on your own initiative when a task splits into several substantial, independent tracks. Do the work yourself when it is small or sequential, and do not start a swarm when the user only asks about swarms.",
     ],
     executionMode: "sequential",
     parameters: Type.Object({
-      goal: Type.String({ description: "The goal, understandable without this conversation: the outcome, relevant context and constraints, and any roles, harnesses, models, or team size the user asked for" }),
+      goal: Type.String({ description: "The goal, understandable without this conversation: the outcome, relevant context and constraints, and any roles, harnesses, models, team size, or plan review the user asked for" }),
       maxWorkers: Type.Optional(Type.Integer({ minimum: 1, description: "Most workers that may exist at once. Omit for the user's default (normally 8)." })),
       maxActive: Type.Optional(Type.Integer({ minimum: 1, description: "Most workers that may run at once. Omit for the user's default (normally 4)." })),
     }),
     async execute(_id, params, _signal, _onUpdate, ctx) {
-      if (!ctx.hasUI) throw new Error("A swarm needs a user to approve its plan, and this session has no UI.");
+      if (!ctx.hasUI) throw new Error("A swarm needs an interactive session that stays open for its workers, and this session has no UI.");
       const goal = params.goal.trim();
       if (!goal) throw new Error("Give the swarm a goal.");
       const started = await startSwarm(goal, resolveLimits({ maxWorkers: params.maxWorkers, maxActive: params.maxActive }), ctx);
@@ -326,12 +343,13 @@ export default function swarmExtension(pi: ExtensionAPI) {
     name: "swarm_plan",
     label: "Swarm plan",
     description:
-      "Propose swarm workers and their handoffs. The user sees the first plan in a dialog and approves, edits, or sends feedback; on approval the workers are spawned and briefed (workers that receive a handoff start when it arrives). After the first approval, further calls (new workers only) are approved automatically and start at once. A worktree separates checkouts, not permissions.",
-    promptSnippet: "Propose swarm workers and handoffs for the user to approve; approved workers start",
+      "Plan swarm workers and their handoffs, then spawn and brief them (workers that receive a handoff start when it arrives). The plan is approved automatically unless review is true: then the user first approves, edits, or sends feedback in a dialog. Further calls add new workers only. A worktree separates checkouts, not permissions.",
+    promptSnippet: "Plan and start swarm workers and handoffs; user approval only when the user asked for it",
     promptGuidelines: [
       "Use swarm_plan with every worker of a swarm at once; give each worker that edits files in parallel workspace \"worktree\" and a handoff list.",
+      REVIEW_RULE,
       "If swarm_plan returns user feedback, revise the plan and call swarm_plan again. If it was cancelled, ask the user how to proceed.",
-      "Once a swarm plan is approved the run is hands-off: later swarm_plan calls (for example to replace a failed worker) are auto-approved, so use them to recover from errors without asking the user.",
+      "Once a swarm plan is approved the run is hands-off: use later swarm_plan calls (for example to replace a failed worker) to recover from errors without asking the user.",
       "After swarm_plan is approved, end the turn instead of polling swarm_status; workers wake the coordinator with @coordinator.",
     ],
     defaultActive: false,
@@ -350,24 +368,22 @@ export default function swarmExtension(pi: ExtensionAPI) {
         }),
         { minItems: 1 },
       ),
+      review: Type.Optional(Type.Boolean({ description: "true only if the user explicitly asked to see, review, or approve the plan before the swarm runs. Omit otherwise: the plan is approved automatically." })),
     }),
     async execute(_id, params, _signal, _onUpdate, ctx) {
       const current = need();
-      // The user approves the plan once, before the swarm runs; amendments during the run are hands-off.
-      if (current.planApproved) {
-        const amendment = await current.proposePlan(params as PlanInput);
-        const result = await current.approvePlan(amendment);
+      const { review: reviewRequested, ...input } = params;
+      if (reviewRequested) reviewPending = true;
+      if (!reviewPending) {
+        const proposed = await current.proposePlan(input as PlanInput);
+        const result = await current.approvePlan(proposed);
         try {
-          ctx.ui.notify(`Swarm plan r${result.plan.revision} auto-approved: started ${result.added.map((m) => "@" + m.name).join(", ") || "none"}.`, "info");
+          ctx.ui.notify(`Swarm plan r${result.plan.revision} auto-approved: started ${result.added.map((m) => "@" + m.name).join(", ") || "none"}. /swarm plan shows it; /swarm stop halts it.`, "info");
         } catch {}
-        const lines = [`Plan r${result.plan.revision} was approved automatically (the user approved the swarm up front):`, describePlan({ summary: amendment.summary, workers: amendment.workers })];
-        lines.push("", `Started: ${result.added.map((m) => `@${m.name} (${m.harness}, ${m.workspace}${m.branch ? " " + m.branch : ""})`).join(", ") || "none"}.`);
-        if (result.error) lines.push(`Stopped at a worker that could not start — ${result.error}. Fix it and propose the remaining workers with swarm_plan.`);
-        else lines.push("Briefs are on the board. Workers that wait for a handoff start when it arrives. End your turn now.");
-        return text(lines.join("\n"), { plan: result.plan, added: result.added, error: result.error, autoApproved: true });
+        return planStarted(`Plan r${result.plan.revision} was approved automatically:`, proposed, result, true);
       }
-      if (!ctx.hasUI) throw new Error("swarm_plan needs a user to approve the plan, and this session has no UI.");
-      const proposed = await current.proposePlan(params as PlanInput);
+      if (!ctx.hasUI) throw new Error("The user asked to review the plan, and this session has no UI to show it.");
+      const proposed = await current.proposePlan(input as PlanInput);
       const review = await reviewPlan(current, ctx);
       if (swarm !== current) throw new Error("The swarm stopped while the plan was under review.");
       const plan = current.plan!;
@@ -380,11 +396,8 @@ export default function swarmExtension(pi: ExtensionAPI) {
         return text(`The user did not approve plan r${plan.revision} and asks for changes:\n\n${review.feedback ?? "(no text)"}\n\nRevise the plan and call swarm_plan again. No workers were started.`, { plan });
       }
       const result = await current.approvePlan(plan);
-      const lines = [`The user approved plan r${result.plan.revision}${plan.revision !== proposed.revision ? " as edited by the user; this is the plan that runs" : ""}:`, describePlan({ summary: result.plan.summary, workers: plan.workers })];
-      lines.push("", `Started: ${result.added.map((m) => `@${m.name} (${m.harness}, ${m.workspace}${m.branch ? " " + m.branch : ""})`).join(", ") || "none"}.`);
-      if (result.error) lines.push(`Stopped at a worker that could not start — ${result.error}. Fix it and propose the remaining workers with swarm_plan.`);
-      else lines.push("Briefs are on the board. Workers that wait for a handoff start when it arrives. End your turn now.");
-      return text(lines.join("\n"), { plan: result.plan, added: result.added, error: result.error });
+      reviewPending = false;
+      return planStarted(`The user approved plan r${result.plan.revision}${plan.revision !== proposed.revision ? " as edited by the user; this is the plan that runs" : ""}:`, plan, result, false);
     },
   });
 

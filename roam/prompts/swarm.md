@@ -1,5 +1,5 @@
 ---
-description: Approve a swarm of Roam, Pi CLI, Claude Code, Codex or Antigravity workers
+description: Run a swarm of Roam, Pi CLI, Claude Code, Codex or Antigravity workers
 argument-hint: "<goal>"
 ---
 Use pi-kit's native Roam Swarm plugin to accomplish the goal below. If the goal
@@ -14,8 +14,12 @@ constraints in the brief; if shell access is unacceptable, ask rather than
 switching harnesses. Never substitute a harness without asking.
 
 Inspect just enough context to propose self-contained briefs. Use the board's
-`run` tool in a script of its own without a timeout. Let its approval card gate
-all work. Specify dependencies explicitly, give each worker the least access
+`run` tool in a script of its own without a timeout. It starts the workers at
+once. Pass `review: true` only if the goal or conversation explicitly asks, in
+any wording or language, to see, review or approve the plan before it runs; a
+request for reviewers or a code review is not that. Do not ask for approval
+otherwise. With `review: true`, let the approval card gate all work, and keep
+it set for a revised plan if the user declines. Specify dependencies explicitly, give each worker the least access
 needed and use separate worktrees for parallel edits if the changes can start
 from HEAD. For uncommitted inputs, keep the inherited checkout. A verifier
 should inspect the same checkout as its builder. Never use another route to

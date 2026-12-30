@@ -3,7 +3,7 @@
   "name": "ulvestuen.swarm",
   "version": "0.1.0",
   "title": "Swarm",
-  "description": "Approve and coordinate Roam, Pi CLI, Claude Code, Codex and Antigravity workers on a live board.",
+  "description": "Coordinate Roam, Pi CLI, Claude Code, Codex and Antigravity workers on a live board.",
   "icon": "call_split",
   "requires": ["pi.harness"]
 }

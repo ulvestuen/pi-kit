@@ -20,7 +20,7 @@ import { Board } from "../contract.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-it("gates mixed Roam and CLI workers, sharing checkouts and reports across the handoffs", async (t) => {
+it("runs mixed Roam and CLI workers, gated only when review is requested, sharing checkouts and reports across the handoffs", async (t) => {
   // Only fixtures can be reached, including when a CLI falls back to PATH instead of its override.
   const bin = mkdtempSync(join(tmpdir(), "swarm bin "));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
@@ -90,16 +90,20 @@ esac
     { name: "skip", harness: "pi", brief: "Won't start", access: "shell", after: ["last"] },
     { name: "broken", harness: "codex", brief: "Fail", access: "shell", after: ["proof"] },
   ] };
-  const code = `
-    const outcome = await tools.ulvestuen__swarm__board__run(${JSON.stringify(plan)});
+  const code = (review: boolean) => `
+    const outcome = await tools.ulvestuen__swarm__board__run(${JSON.stringify(review ? { ...plan, review } : plan)});
     if (!outcome.board) return outcome;
     await tools.ulvestuen__swarm__board__post({ board: outcome.board, text: "Review complete" });
     return await tools.ulvestuen__swarm__board__read({ board: outcome.board });`;
-  const coordinator = await testModelProvider(server, {
-    workspace: pi, name: "Coordinator", by: person, script: [callAnswer("codemode", { code }), "Finished."],
+  const provider = (name: string, review: boolean) => testModelProvider(server, {
+    workspace: pi, name, by: person, script: [callAnswer("codemode", { code: code(review) }), "Finished."],
   }, context);
+  const reviewed = await provider("Coordinator", true);
+  const automatic = await provider("Automatic coordinator", false);
   const client = await server.client(person, context);
-  for (const allow of [false, true]) {
+  for (const mode of ["decline", "approve", "auto"] as const) {
+    const allow = mode !== "decline";
+    const coordinator = mode === "auto" ? automatic : reviewed;
     const session = await server.host.root(async (ctx) => {
       const things = await ctx.get(Things, {});
       const made = await makeWorkspace(things, SessionWorkspace, {
@@ -118,7 +122,8 @@ esac
       const watching = await inbox.revision.watch(ctx);
       try {
         await withTicks(feed, "send")!.submit({ parts: ["Go"], whenBusy: "steer", requestId: uuidv7() }, ctx);
-        for (;;) {
+        // Without review nobody answers a card here, so a run that raised one would never finish.
+        while (mode !== "auto") {
           const revision = inbox.revision.value;
           const [request] = (await inbox.actionablePage({ limit: 1 }, ctx)).rows;
           if (request) {
@@ -136,6 +141,7 @@ esac
       const answer = (await until(withTicks(feed, "read")!.view, (now) =>
         (now as ConversationView | null)?.entries.some((e) => e.kind === "pi.assistant" &&
           JSON.stringify(e.model).includes("Finished.")) ?? false, within("coordinator answer", ctx))) as ConversationView;
+      assert.deepEqual((await inbox.actionablePage({ limit: 1 }, ctx)).rows, []);
       const result = JSON.stringify(answer.entries.find((e) => e.kind === "pi.tool-result")?.model);
       assert.match(result, allow ? /Reviewed\./ : /declined/);
       const boards = await ctx.get(ThingsList, { workspace: session, kind: Board.name, from: "" });

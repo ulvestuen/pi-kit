@@ -186,11 +186,6 @@ export class Swarm {
     return () => this.router.off("event", listener);
   }
 
-  /** True once the user has approved a plan; later amendments run without another review. */
-  get planApproved(): boolean {
-    return this.approvedWorkers !== null;
-  }
-
   liveMembers(): Member[] {
     return this.store.getRoster().members.filter((m) => m.name !== COORDINATOR && m.state !== "killed");
   }
@@ -199,7 +194,7 @@ export class Swarm {
     return this.workerChanges.run(() => this.addWorker(input));
   }
 
-  /** Record a new revision of the coordinator's plan for the user to review. Nothing is spawned yet. */
+  /** Record a new revision of the coordinator's plan. Nothing is spawned until approvePlan. */
   async proposePlan(input: PlanInput): Promise<SwarmPlan> {
     if (this.stopping) throw new Error("The swarm is stopping.");
     const taken = this.store.getRoster().members.map((m) => m.name);
@@ -215,7 +210,7 @@ export class Swarm {
   }
 
   /**
-   * Approve the plan (possibly as adjusted by the user) and spawn its workers in stage order. First-stage workers
+   * Approve the plan (automatically, or as reviewed and adjusted by the user) and spawn its workers in stage order. First-stage workers
    * wake on their brief; later stages get their brief now and wake on the first handoff that mentions them.
    * Stops at the first worker that cannot start and reports which ones did.
    */

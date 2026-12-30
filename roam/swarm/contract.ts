@@ -17,7 +17,7 @@ const workerV1 = {
   model: opt(described(ModelChoice, "Optional native Roam model choice, otherwise inherit the coordinator's")),
 };
 const objective = {
-  goal: described(str({ min: 1, max: 1000 }), "Overall objective shown to the approver and workers"),
+  goal: described(str({ min: 1, max: 1000 }), "Overall objective shown to the user and workers"),
   maxActive: opt(described(int({ min: 1, max: 4 }), "Maximum concurrent workers (default 2)")),
 };
 export const PlanV1 = obj({
@@ -29,8 +29,14 @@ const Worker = obj({
   model: opt(described(union([ModelChoice, str({ min: 1, max: 200 })]), "Roam: model choice object or inherit. CLI: model ID string (Pi: provider/model) or CLI default")),
   effort: opt(described(oneOf("off", "none", "minimal", "low", "medium", "high", "xhigh", "max"), "CLI reasoning effort if supported. For Roam use model.thinking")),
 });
-export const Plan = obj({
+const plan = {
   ...objective, workers: described(arr(Worker, { min: 1, max: 8 }), "Roam subagents and/or CLI workers in any order"),
+};
+export const Plan = obj(plan);
+/** The arguments of run. review isn't part of the plan, so boards and approval requests don't store it. */
+export const RunInput = obj({
+  ...plan,
+  review: opt(described(bool(), "true only if the user explicitly asked to see, review or approve the plan before the swarm runs. Omit otherwise: workers start at once")),
 });
 export type Plan = Static<typeof Plan>;
 export type Worker = Static<typeof Worker>;

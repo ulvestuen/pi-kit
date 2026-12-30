@@ -1,8 +1,8 @@
 # Swarm
 
 Coordinate **Pi Roam subagents, Pi CLI, Claude Code, Codex and Antigravity** in
-the same plan. Approve the workflow in the transcript or Inbox, follow reports
-on a live board and optionally isolate changes in Git worktrees. No second
+the same plan. Follow reports on a live board and optionally isolate changes in
+Git worktrees. Ask to review the plan first if you want to approve it. No second
 Swarm server or [Pi CLI extension](../../extensions/swarm/) is required.
 
 ## Install
@@ -48,7 +48,7 @@ Name the harnesses in your request, or set `harness` per worker in `run`:
 Install and sign in to the CLIs you need on the **session machine** (including
 remote sessions). The commands `pi`, `claude`, `codex` and `agy` must be on its
 bash `PATH`, or set the corresponding environment variable to one absolute
-executable path. No CLI is run to check availability before approval. There is
+executable path. No CLI is run to check availability before the run. There is
 no fallback to another harness. For a CLI, `model` is an optional string (Pi:
 `provider/model`; others: a native model ID or alias). Optional `effort` goes to
 Pi's `--thinking`, Codex's `model_reasoning_effort`, or `--effort` for Claude
@@ -61,7 +61,7 @@ Claude Code and Antigravity in accept-edits mode, Codex in workspace-write mode.
 Antigravity needs [stream-json input and output](https://antigravity.google/docs/cli/headless/).
 No blanket permission bypass is requested. A CLI may run commands or access files
 outside the checkout. A read-only brief is not a restriction; use Roam `read`
-when you need the tool allowlist. Only approve trusted projects and inputs.
+when you need the tool allowlist. Only use trusted projects and inputs.
 
 Each CLI gets one non-interactive turn (up to an hour) with the goal, brief,
 checkout instructions and direct predecessors' reports on stdin. Its final
@@ -71,14 +71,24 @@ board tools or interactive follow-up. Board notes don't go into CLI prompts.
 
 ## Running a plan
 
-Each `run` gets a new approval request. Open **Review swarm** to see each brief,
+Workers start at once by default. To check the plan first, say so in your
+request, in any wording, and the coordinator passes `review: true`:
+
+```text
+/swarm Add parser tests and docs. Let me approve the plan before you start.
+```
+
+The coordinator decides from your wording; asking for a code review does not
+count. If it matters that nothing starts unseen, ask explicitly.
+
+A `run` with `review: true` raises an approval request. Open **Review swarm** to see each brief,
 harness, access level, model, effort, context, checkout and dependencies. A session Editor or
 Admin can start or decline. If a brief needs changing, decline, describe the
-change and ask for a new plan. No worker, board or Git operation starts through
-`run` before approval. This gate doesn't change the permission to use other
+change and ask for a new plan to review. No worker, board or Git operation starts through
+such a `run` before approval. This gate doesn't change the permission to use other
 Roam tools outside Swarm.
 
-On approval, Swarm creates a board **in the session** and asks Roam to open it.
+When the run starts, Swarm creates a board **in the session** and asks Roam to open it.
 The board shows progress, reports, branches, folders and notes. Participants
 can post; viewers can read. Notes don't wake workers. Use Roam's subagent tabs
 to watch, message or stop built-in Roam workers, named `sw-<run>-<name>`.
@@ -106,7 +116,7 @@ return await tools.ulvestuen__swarm__board__run({
   store. The board ID comes from `run`, the worker's brief or the session's things.
 - One to eight workers per run; `maxActive` is 1–4 (default 2), not a session-wide
   budget. Duplicate names, missing dependencies and cycles are rejected before
-  approval. Each worker starts once, only after **all** its `after` dependencies
+  anything starts. Each worker starts once, only after **all** its `after` dependencies
   succeed. Their structured reports are included in its brief. A failure or a
   `blocked` reply skips downstream tasks, not independent branches. The final
   status is `done`, `incomplete` or `declined`.

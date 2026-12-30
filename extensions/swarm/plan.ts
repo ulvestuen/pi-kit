@@ -1,5 +1,5 @@
-// The swarm plan: the workers the coordinator proposes and who hands off to whom. The user approves or adjusts it in a
-// dialog (plan-dialog.ts) before any worker exists; on approval the extension spawns the workers in stage order.
+// The swarm plan: the workers the coordinator proposes and who hands off to whom. It is approved
+// automatically unless the user asked to review it (plan-dialog.ts); on approval the workers spawn in stage order.
 
 import { COORDINATOR, HUMAN, validName } from "./router.ts";
 import { HARNESSES, type Harness } from "./worker.ts";
