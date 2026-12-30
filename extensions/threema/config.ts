@@ -3,9 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { hexToBytes } from "./lib.ts";
 
-export const DEFAULT_WEBHOOK_PORT = 7633;
 const THREEMA_ID_RE = /^[A-Z0-9*]{8}$/;
-const HEX_RE = /^[0-9a-fA-F]+$/;
+const PRIVATE_KEY_RE = /^[0-9a-fA-F]{64}$/;
 
 export type ThreemaMode = "e2e" | "basic";
 
@@ -14,8 +13,6 @@ export interface ThreemaConfig {
   apiSecret: string;
   privateKey?: Uint8Array;
   recipientId: string;
-  webhookPort: number;
-  allowedSenders: Set<string>;
   configPath?: string;
   mode: ThreemaMode;
 }
@@ -25,8 +22,6 @@ interface RawThreemaConfig {
   apiSecret?: string;
   privateKey?: string;
   recipientId?: string;
-  webhookPort?: number | string;
-  allowedSenders?: string[] | string;
   mode?: string;
 }
 
@@ -40,53 +35,6 @@ export function assertValidThreemaId(name: string, id: string): string {
     throw new Error(`${name} must be an 8-character Threema ID (got: ${id})`);
   }
   return normalized;
-}
-
-export function assertValidHex(
-  name: string,
-  value: string,
-  expectedLength?: number,
-): string {
-  const normalized = value.trim();
-  if (expectedLength !== undefined && normalized.length !== expectedLength) {
-    throw new Error(`${name} must be ${expectedLength} hex characters long`);
-  }
-  if (
-    normalized.length === 0 ||
-    normalized.length % 2 !== 0 ||
-    !HEX_RE.test(normalized)
-  ) {
-    throw new Error(`${name} must be a non-empty even-length hex string`);
-  }
-  return normalized.toLowerCase();
-}
-
-function parseAllowedSenders(
-  value: string[] | string | undefined,
-  fallbackRecipientId: string,
-): Set<string> {
-  const source = Array.isArray(value)
-    ? value
-    : value?.trim()
-      ? value.split(",")
-      : [fallbackRecipientId];
-
-  const allowedSenders = new Set<string>();
-  for (const rawId of source) {
-    const normalized = assertValidThreemaId(
-      "THREEMA_ALLOWED_SENDERS entry",
-      rawId,
-    );
-    allowedSenders.add(normalized);
-  }
-
-  if (allowedSenders.size === 0) {
-    throw new Error(
-      "THREEMA_ALLOWED_SENDERS must contain at least one Threema ID",
-    );
-  }
-
-  return allowedSenders;
 }
 
 export function getDefaultPiAgentDir(): string {
@@ -145,13 +93,10 @@ export function loadConfig(): ThreemaConfig {
     apiSecret: process.env.THREEMA_API_SECRET,
     privateKey: process.env.THREEMA_PRIVATE_KEY,
     recipientId: process.env.THREEMA_RECIPIENT_ID,
-    webhookPort: process.env.THREEMA_WEBHOOK_PORT,
-    allowedSenders: process.env.THREEMA_ALLOWED_SENDERS,
     mode: process.env.THREEMA_MODE,
   };
 
   const { apiId, apiSecret, privateKey: privateKeyHex, recipientId } = config;
-  const webhookPortRaw = config.webhookPort ?? DEFAULT_WEBHOOK_PORT;
   const mode = parseMode(config.mode);
 
   const baseRequired = !apiId || !apiSecret || !recipientId;
@@ -176,25 +121,11 @@ export function loadConfig(): ThreemaConfig {
 
   let privateKey: Uint8Array | undefined;
   if (mode === "e2e") {
-    const normalizedPrivateKeyHex = assertValidHex(
-      "privateKey",
-      privateKeyHex!,
-      64,
-    );
-    privateKey = hexToBytes(normalizedPrivateKeyHex);
-    if (privateKey.length !== 32) {
-      throw new Error("privateKey must decode to exactly 32 bytes");
+    const normalizedPrivateKeyHex = privateKeyHex!.trim();
+    if (!PRIVATE_KEY_RE.test(normalizedPrivateKeyHex)) {
+      throw new Error("privateKey must be 64 hex characters");
     }
-  }
-
-  const webhookPort =
-    typeof webhookPortRaw === "number"
-      ? webhookPortRaw
-      : Number.parseInt(String(webhookPortRaw), 10);
-  if (!Number.isFinite(webhookPort) || webhookPort < 1 || webhookPort > 65535) {
-    throw new Error(
-      `webhookPort must be a valid TCP port (got: ${webhookPortRaw})`,
-    );
+    privateKey = hexToBytes(normalizedPrivateKeyHex);
   }
 
   return {
@@ -202,11 +133,6 @@ export function loadConfig(): ThreemaConfig {
     apiSecret,
     privateKey,
     recipientId: normalizedRecipientId,
-    webhookPort,
-    allowedSenders: parseAllowedSenders(
-      config.allowedSenders,
-      normalizedRecipientId,
-    ),
     configPath: fileConfig ? configPath : undefined,
     mode,
   };

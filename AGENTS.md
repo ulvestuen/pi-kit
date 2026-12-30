@@ -11,8 +11,8 @@ installs it.
 - This is a native-ESM npm workspace, targeting Node.js 22.19+ and Pi 1.1.0+
   (`@earendil-works` packages). Use the lockfile; do not substitute old 0.x SDK
   examples or change dependencies without a reason.
-- `extensions/threema/` owns messaging, configuration, encryption, and the
-  inbound webhook. Do not send real messages or use production credentials
+- `extensions/threema/` owns outbound messaging, configuration, and
+  encryption. Do not send real messages or use production credentials
   for tests.
 - `skills/` contains independently usable skills and small Node scripts. Keep
   skill scripts dependency-free and follow `skills/TEMPLATE.md` when adding one.

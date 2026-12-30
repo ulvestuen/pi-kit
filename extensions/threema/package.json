@@ -1,10 +1,10 @@
 {
   "name": "pi-threema",
   "version": "1.0.0",
-  "description": "Pi coding agent extension for two-way Threema messaging",
+  "description": "Pi coding agent extension for outbound Threema notifications",
   "type": "module",
   "scripts": {
-    "test": "tsx --test test.ts webhook.test.ts"
+    "test": "tsx --test test.ts"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "^1.1.0",

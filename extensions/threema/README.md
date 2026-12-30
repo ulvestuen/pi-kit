@@ -1,8 +1,8 @@
 # Threema extension for pi
 
-Send and receive Threema text messages from pi. End-to-End mode encrypts
-outbound messages locally and accepts authenticated inbound webhooks; Basic
-mode sends outbound plaintext to Threema Gateway and cannot receive messages.
+Send Threema text notifications from pi. End-to-End mode encrypts messages
+locally; Basic mode sends plaintext to Threema Gateway. The extension is
+outbound only: replies in Threema do not reach the pi session.
 
 ## Message flow
 
@@ -23,31 +23,14 @@ sequenceDiagram
     Ext-->>Pi: sent confirmation
 ```
 
-```mermaid
-sequenceDiagram
-    participant API as Threema Gateway
-    participant Hook as POST /webhook
-    participant MAC as MAC check
-    participant Allow as sender allowlist
-    participant Crypto as decrypt + deduplicate
-    participant Pi as pi
-    API->>Hook: encrypted callback
-    Hook->>MAC: verify shared-secret HMAC
-    MAC->>Allow: authenticated payload
-    Allow->>Crypto: allowed sender
-    Crypto->>Pi: user message or follow-up
-```
-
-Only text messages are supported. Invalid MACs, wrong Gateway targets,
-unlisted senders, and duplicate message IDs are rejected before delivery.
-Duplicate IDs are persisted under pi's agent directory across restarts.
+Only text messages are supported.
 
 ## Requirements
 
 - pi and Node.js 22 or newer
 - a Threema Gateway ID and API secret
-- E2E mode: a 32-byte X25519 private key and a publicly reachable webhook
-- Basic mode: no key material; outbound only
+- E2E mode: a 32-byte X25519 private key
+- Basic mode: no key material
 
 ## Installation
 
@@ -83,9 +66,7 @@ End-to-End mode (default):
   "apiId": "*MYAPID",
   "apiSecret": "your_api_secret_here",
   "privateKey": "0000000000000000000000000000000000000000000000000000000000000000",
-  "recipientId": "ABCD1234",
-  "allowedSenders": ["ABCD1234"],
-  "webhookPort": 7633
+  "recipientId": "ABCD1234"
 }
 ```
 
@@ -103,12 +84,13 @@ Basic mode:
 | Field | Required | Purpose |
 | --- | --- | --- |
 | `apiId` | yes | 8-character Gateway ID |
-| `apiSecret` | yes | Gateway API calls and inbound MAC verification |
-| `recipientId` | yes | Default outbound recipient and default inbound allowlist |
+| `apiSecret` | yes | Gateway API calls |
+| `recipientId` | yes | Default recipient |
 | `mode` | no | `e2e` (default) or `basic`; must match the Gateway registration |
-| `privateKey` | E2E | 64 hex characters for local encryption and decryption |
-| `allowedSenders` | no | E2E sender IDs; defaults to `recipientId` |
-| `webhookPort` | no | E2E HTTP port; defaults to `7633` |
+| `privateKey` | E2E | 64 hex characters for local encryption |
+
+Older configs may still contain `allowedSenders` and `webhookPort`; they are
+ignored and can be removed.
 
 To create a new E2E key pair, run `node extensions/threema/generate-keys.js`
 from the repository root. It prints an X25519 public and secret key in hex:
@@ -119,32 +101,18 @@ Recipient public keys are fetched from `/pubkeys/<recipientId>` and cached in
 memory; do not put them in config.
 
 Set `THREEMA_CONFIG_PATH` to use another JSON file. `PI_CODING_AGENT_DIR`
-changes both the default config root and duplicate cache location. Legacy
-environment configuration from `.env.example` is used only when no JSON file
+changes the default config root. Legacy
+environment configuration from `env.example` is used only when no JSON file
 exists; `THREEMA_MODE` selects its mode.
-
-## Webhook setup
-
-In E2E mode the extension serves:
-
-- `GET /health` → `ok`
-- `POST /webhook` → Gateway callback
-
-Configure the Gateway callback as
-`http://<publicly-reachable-host>:<webhookPort>/webhook`. Machines behind NAT
-need a tunnel, reverse proxy, VPN, or port forwarding. The callback URL is set
-in the Gateway console, not in the extension config.
 
 ## Usage
 
 The agent calls `threema_send` with required `message` text and an optional
-`recipient` ID. Use it for concise questions, completion notifications, and
-short status updates. An inbound message is injected as a user message; when
-pi is busy it is queued as a follow-up.
+`recipient` ID. Use it for completion notifications, blockers, and short
+status updates.
 
-Inside pi, `/threema` shows mode, API ID, recipient, allowed senders, webhook
-status, duplicate count, and Gateway credits. Use `/reload` after changing
-configuration.
+Inside pi, `/threema` shows mode, API ID, recipient, config source, and
+Gateway credits. Use `/reload` after changing configuration.
 
 ## Verification
 
@@ -154,17 +122,12 @@ From the repository root:
 npm test
 ```
 
-This runs crypto unit tests and a focused webhook test covering MAC validation,
-the sender allowlist, decryption, and busy-agent follow-up delivery.
+The tests cover config loading, message encryption, and both send modes against
+a stubbed Gateway; no real messages are sent.
 
 ## Troubleshooting and safety
 
 - **Extension disabled:** verify the config path and required mode-specific
   fields, protect the file with mode `600`, then `/reload`.
-- **Webhook rejected:** verify the API secret, private key, target Gateway ID,
-  and `allowedSenders`.
-- **No webhook traffic:** check the public callback, firewall, NAT/proxy, and
-  `webhookPort`; `GET /health` distinguishes reachability from decryption.
 - Never log the API secret or private key. Basic mode sends plaintext to the
-  Gateway by design; use E2E mode when local encryption or inbound messaging is
-  required.
+  Gateway by design; use E2E mode when local encryption is required.
