@@ -15,16 +15,19 @@ Pi agent
 
 [Swarm for Pi Roam](./roam/swarm/) coordinates **Roam subagents** (default)
 and [Pi CLI, Claude Code, Codex or Antigravity workers](./roam/swarm/#choosing-a-harness)
-in one plan with a live board, bounded concurrency and optional Git
-worktrees. CLI workers need shell access and use their own accounts. The Roam
-plugin is separate from the CLI `/swarm` extension; installing pi-kit in normal
-Pi doesn't enable it.
+in one plan with bounded concurrency and optional Git worktrees.
+Switch between the live dependency graph and a compact TUI, follow transcripts
+and send `@worker` messages. CLI workers need Node.js and shell access and use
+their own accounts. The Roam plugin is separate from the CLI `/swarm` extension;
+installing pi-kit in normal Pi doesn't enable it.
 
 1. In Roam's **Plugins → Add plugin**, select the local folder `roam/swarm/`
    in this checkout, not the repository root. Apply the change.
 2. From the repository root, run `node roam/link.mjs` to preview the `/swarm`
    prompt link, then `node roam/link.mjs --apply` to create it.
 3. In a Roam project, try `/swarm Review the current diff for regressions and missing tests`.
+4. While the run is busy, use **Cmd/Ctrl+K** → [**`/swarm status`**](./roam/swarm/#controlling-a-swarm),
+   **`/swarm ui`**, **`/swarm tui`** or **`/swarm stop`**. Palette actions don't wait for chat.
 
 Add `--shared` to the link command to also share the five skills and the
 `/ship` and `/hansei` prompts. This links individual resources into

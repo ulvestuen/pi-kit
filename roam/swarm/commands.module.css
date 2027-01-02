@@ -1,0 +1,19 @@
+.list {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 1rem;
+}
+.board {
+  display: grid;
+  gap: 0.5rem;
+  padding-block: 0.9rem;
+}
+.board + .board { border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent); }
+.detail { font-size: 0.9em; opacity: 0.8; }
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}

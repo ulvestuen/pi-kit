@@ -29,6 +29,52 @@ Try a read-only task first:
 /swarm Review the request parser and its tests independently, then reconcile the findings.
 ```
 
+## Controlling a swarm
+
+In a Coding session press **Cmd/Ctrl+K** and search for one of these commands.
+They work **while the coordinator is busy** and do not call a model. You can
+also use **+ → Swarm status** beside the session tabs.
+
+| Search in the command palette | Action |
+| --- | --- |
+| `/swarm ui` | Open the graphical dependency graph. Select a worker for its brief, checkout, live transcript and reports. |
+| `/swarm tui` | Open the same board in a compact, terminal-style pane. No second service or terminal process. |
+| `/swarm status` | List the session's boards, phases and active worker counts. |
+| `/swarm stop` | Choose a running board and confirm stopping **all** its workers. |
+
+If several boards exist, pick one by name. Switching between **Dashboard** and
+**TUI** in the pane doesn't restart the run or change another reader's layout.
+The two views follow the same persisted plan, messages, timers and reports.
+
+With the optional template, the same four phrases in **chat** ask the agent
+to operate the latest swarm (or append a board ID), e.g. `/swarm status` for
+a short summary in the conversation. Roam 1.12 expands prompt templates into
+ordinary messages, **not** out-of-band commands: the agent may not receive one
+until the current tool call returns. Use the board or palette to stop a busy run.
+
+### Messages and wakeups
+
+- **Post note** is for participants and above. Notes, even those containing
+  `@mentions`, reports and tool output never launch workers.
+- **Send message** is available to editors during a run. Start with `@name`,
+  multiple recipients (`@writer @reviewer`), or `@all`, then your message.
+  For example, `@reviewer check the empty input too`. Everyone who can read
+  the board can see the message and whether each worker picked it up.
+- A waiting worker receives the message with its first assignment. For a
+  busy worker, messages are batched for the next turn, never injected into a
+  running command. A finished worker can wake while the swarm is still live.
+  A follow-up uses the same brief, harness, access, model and checkout, plus
+  the last report and new messages. It's a new invocation, not a resumed CLI
+  session. Existing automatic handoffs are not replayed retroactively.
+- A run accepts at most **eight addressed worker turns** in total. A message
+  to three workers uses three of those slots. Follow-ups can consume additional
+  quota; the concurrency, checkout locks and dependency gates still apply.
+  Once the queue drains the run closes. New work needs a new plan.
+- **Stop swarm** asks Roam to abort this run's active CLI/Git calls and native
+  worker conversations and skips queued work. Check the board for **Stopped**.
+  Reports, worktrees and changes already made are retained. This isn't rollback
+  and cannot retract external actions or guarantee termination of detached jobs.
+
 ## Choosing a harness
 
 Name the harnesses in your request, or set `harness` per worker in `run`:
@@ -46,9 +92,10 @@ Name the harnesses in your request, or set `harness` per worker in `run`:
 | `agy` | Antigravity CLI | Antigravity default | `SWARM_AGY_BIN` |
 
 Install and sign in to the CLIs you need on the **session machine** (including
-remote sessions). The commands `pi`, `claude`, `codex` and `agy` must be on its
-bash `PATH`, or set the corresponding environment variable to one absolute
-executable path. No CLI is run to check availability before the run. There is
+remote sessions). Put `node` (Node.js 22.19+ recommended) and the chosen CLI
+commands on its bash `PATH`. For any CLI you can instead set the corresponding
+environment variable to one absolute executable path. No CLI is run to check
+availability before the run. There is
 no fallback to another harness. For a CLI, `model` is an optional string (Pi:
 `provider/model`; others: a native model ID or alias). Optional `effort` goes to
 Pi's `--thinking`, Codex's `model_reasoning_effort`, or `--effort` for Claude
@@ -63,11 +110,21 @@ No blanket permission bypass is requested. A CLI may run commands or access file
 outside the checkout. A read-only brief is not a restriction; use Roam `read`
 when you need the tool allowlist. Only use trusted projects and inputs.
 
-Each CLI gets one non-interactive turn (up to an hour) with the goal, brief,
-checkout instructions and direct predecessors' reports on stdin. Its final
-`done` or `blocked` report goes on the board. Failed commands, truncated output
-or invalid reports fail the worker. CLIs have no Roam subagent tab, chat fork,
-board tools or interactive follow-up. Board notes don't go into CLI prompts.
+Each CLI turn is non-interactive (up to an hour). It gets the goal, brief,
+checkout instructions, direct predecessors' reports and any addressed input
+on stdin. Its final `done` or `blocked` report goes on the board. Failed
+commands, incomplete streams, truncated output or invalid reports fail the
+worker. CLIs have no Roam subagent tab, chat fork or board tools.
+
+**What is shared:** the board stores a bounded transcript of the latest turn
+(up to 6,000 characters per worker) and a separate log of reports and notes.
+A Node.js filter on the session machine reads Pi JSON, Claude and Antigravity
+stream-json or Codex JSON events. It limits progress to 24 KB per turn before
+Roam's bash tool captures it. Only assistant text and tool labels are shown,
+not raw events, reasoning blocks, command arguments, tool results or CLI stderr.
+Roam workers use their conversation's assistant entries and partial generation.
+Assistant prose and reports can still contain sensitive data. Don't put secrets
+in briefs, messages or reports. Enabling streaming isn't a privacy boundary.
 
 ## Running a plan
 
@@ -89,9 +146,8 @@ such a `run` before approval. This gate doesn't change the permission to use oth
 Roam tools outside Swarm.
 
 When the run starts, Swarm creates a board **in the session** and asks Roam to open it.
-The board shows progress, reports, branches, folders and notes. Participants
-can post; viewers can read. Notes don't wake workers. Use Roam's subagent tabs
-to watch, message or stop built-in Roam workers, named `sw-<run>-<name>`.
+Viewers can read it. Roam's own subagent tabs remain available for native
+workers, named `sw-<run>-<name>` (follow-ups add `~<message number>`).
 The coordinator waits for the run; workers should give a `blocked` report if
 they need a decision rather than waiting for the coordinator to reply.
 
@@ -110,16 +166,18 @@ return await tools.ulvestuen__swarm__board__run({
 });
 ```
 
-- `run` is main-only. `read({ board })` returns the plan and log;
-  `post({ board, text })` adds a note (up to 64 per board). Discover all three
-  with `api("ulvestuen__swarm__board")`. Boards persist through Roam's things
-  store. The board ID comes from `run`, the worker's brief or the session's things.
+- Discover the tools with `api("ulvestuen__swarm__board")`. `run`,
+  `open({ board, mode })` and `stop({ board })` are main-only. `status({})`
+  returns the newest session board's roster and queue; `status({ board })`
+  selects an explicit board. `read({ board })` returns the plan and log;
+  `post({ board, text })` adds a note (up to 64 per board). Get the ID from
+  `run`, a worker's brief or the session's things.
 - One to eight workers per run; `maxActive` is 1–4 (default 2), not a session-wide
   budget. Duplicate names, missing dependencies and cycles are rejected before
-  anything starts. Each worker starts once, only after **all** its `after` dependencies
+  anything starts. Each worker starts only after **all** its `after` dependencies
   succeed. Their structured reports are included in its brief. A failure or a
   `blocked` reply skips downstream tasks, not independent branches. The final
-  status is `done`, `incomplete` or `declined`.
+  status is `done`, `incomplete`, `stopped` or `declined`.
 - Roam workers default to fresh context and the coordinator's model. `fork`
   includes the prior conversation, up to before this turn. An explicit `model`
   uses Roam's `{ provider, model, thinking }` (the provider is a Roam provider ID).
@@ -127,10 +185,10 @@ return await tools.ulvestuen__swarm__board__run({
   also requests bash, which can execute arbitrary commands. Roam's enabled
   tools and policies still apply. All profiles include the board, native
   coordination and a structured `reply`. These are **not sandboxes**.
-- Stopping the main conversation is not a group stop. Already-started subagents
-  can continue. The scheduler doesn't replay interrupted work automatically;
-  inspect the native tabs, board and Git before starting another run. The board
-  reflects the last events the coordinator recorded, not subsequent manual edits.
+- Use the board's group stop rather than interrupting the main conversation.
+  After a crash, check native tabs, CLI processes and Git. Boards persist through
+  Roam's things store, but interrupted runs are not automatically replayed. Old
+  boards lacking live data open as **Not live**, with plans and reports intact.
 
 ## Working directories
 

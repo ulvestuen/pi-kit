@@ -1,5 +1,5 @@
 import {
-  arr, bool, described, editor, type IdOf, int, method, obj, oneOf, opt, participant, type Static, str, union, viewer,
+  arr, bool, described, editor, type IdOf, int, lit, method, nul, obj, oneOf, opt, participant, type Static, str, union, viewer,
 } from "@earendil-works/pi-roam/v1";
 import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { CLIS } from "./cli.ts";
@@ -73,8 +73,48 @@ export const BoardV1 = swarm.thing("board", {
     write: { label: messages.message("write"), for: "agents", gives: ["read", "append"], atLeast: editor },
   },
 });
-export const Board = BoardV1.evolve(
+export const BoardV2 = BoardV1.evolve(
   (e) => e.state("plan", Plan).result("readBoard", obj({ plan: Plan, log: Log })),
   { input: Plan },
+);
+
+// Live data is separate from the immutable plan and append-only reports. Old boards start idle;
+// reading one must never create a new runner or publish its notes as instructions.
+export const Mode = oneOf("ui", "tui");
+const Phase = oneOf("idle", "running", "stopping", "stopped", "done", "incomplete");
+const Time = int({ min: 0 });
+const Text = str({ min: 1, max: 2000 });
+const Transcript = str({ max: 6000 });
+const Count = int({ min: 0, max: 8 });
+const Messages = arr(obj({
+  who: str({ max: 200 }), text: Text, targets: arr(Name, { min: 1, max: 8 }), at: Time,
+}), { max: 8 });
+export const Live = obj({
+  phase: Phase, mode: Mode, modeVersion: opt(int({ min: 0 })), startedAt: opt(Time), endedAt: opt(Time), messages: Messages,
+  workers: arr(obj({
+    name: Name, startedAt: Time, endedAt: opt(Time), through: Count, stopped: opt(bool()), transcript: Transcript,
+  }), { max: 8 }),
+});
+export type Live = Static<typeof Live>;
+export const Step = union([
+  obj({ kind: lit("begin") }),
+  obj({ kind: lit("start"), name: Name, through: Count }),
+  obj({ kind: lit("end"), name: Name }),
+  obj({ kind: lit("finish"), seen: Count, complete: bool() }),
+  obj({ kind: lit("interrupt") }),
+]);
+export type Step = Static<typeof Step>;
+export const Board = BoardV2.evolve(
+  (e) => e.addState("live", Live)
+    .addMethod("direct", obj({ text: Text }), nul())
+    .addMethod("stop", obj({}), nul())
+    .addMethod("requestStop", obj({}), nul())
+    .addMethod("display", obj({ mode: Mode }), nul())
+    .addMethod("advance", Step, obj({ phase: Phase, messages: Messages }))
+    .addMethod("progress", obj({ name: Name, transcript: Transcript }), nul())
+    .changeTick("read", { gives: ["plan", "log", "live", "readBoard"] })
+    .changeTick("write", { gives: ["read", "append", "advance", "progress", "requestStop", "display"] })
+    .addTick("control", { label: messages.message("control"), gives: ["read", "direct", "stop"] }),
+  { for: { control: "people" }, atLeast: { control: editor } },
 );
 export const BoardId = str<IdOf<typeof Board>>();

@@ -20,7 +20,7 @@ import { Board } from "../contract.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-it("runs mixed Roam and CLI workers, gated only when review is requested, sharing checkouts and reports across the handoffs", async (t) => {
+it("runs a mixed swarm with and without plan review, streams progress, handles CLI follow-ups and stops both worker types", async (t) => {
   // Only fixtures can be reached, including when a CLI falls back to PATH instead of its override.
   const bin = mkdtempSync(join(tmpdir(), "swarm bin "));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
@@ -41,6 +41,17 @@ printf '%s\\n' "$@" > "$log.args"
 cat > "$log.stdin"
 echo 'private diagnostics' >&2
 case "$PI_SWARM_NAME" in
+  check)
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"Checking files"}}'
+    if ! grep -q 'verify again' "$log.stdin"; then
+      for i in $(seq 1 200); do [ -e "$log.release" ] && break; sleep 0.05; done
+    fi
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"status\\":\\"done\\",\\"report\\":\\"codex finished\\"}"}}'
+    echo '{"type":"turn.completed"}' ;;
+  stall)
+    echo $$ > "$log.pid"
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"Waiting to be cancelled"}}'
+    sleep 20; touch "$log.survived" ;;
   broken) echo 'private failure'; exit 1 ;;
   last)
     echo '{"event":"step_update","step_update":{}}'
@@ -94,16 +105,36 @@ esac
     const outcome = await tools.ulvestuen__swarm__board__run(${JSON.stringify(review ? { ...plan, review } : plan)});
     if (!outcome.board) return outcome;
     await tools.ulvestuen__swarm__board__post({ board: outcome.board, text: "Review complete" });
-    return await tools.ulvestuen__swarm__board__read({ board: outcome.board });`;
+    const summary = await tools.ulvestuen__swarm__board__status({});
+    await tools.ulvestuen__swarm__board__open({ board: summary.board, mode: "tui" });
+    return [summary, await tools.ulvestuen__swarm__board__read({ board: outcome.board })];`;
   const provider = (name: string, review: boolean) => testModelProvider(server, {
     workspace: pi, name, by: person, script: [callAnswer("codemode", { code: code(review) }), "Finished."],
   }, context);
   const reviewed = await provider("Coordinator", true);
   const automatic = await provider("Automatic coordinator", false);
+  const slow = await testModelProvider(server, {
+    workspace: pi, name: "Slow", by: person, script: [
+      callAnswer("bash", { command: "echo $$ > slow.pid; sleep 20; touch survived" }),
+      callAnswer("reply", { status: "done", report: "Too late" }),
+    ],
+  }, context);
+  const cancel = { goal: "Stop both", workers: [
+    { name: "slow", access: "shell", brief: "Wait", model: { ...model, provider: slow } },
+    { name: "stall", access: "shell", harness: "codex", workspace: "worktree", brief: "Wait" },
+    { name: "never", access: "shell", harness: "pi", brief: "Do not run", after: ["slow"] },
+  ] };
+  const stopper = await testModelProvider(server, {
+    workspace: pi, name: "Stopper", by: person, script: [
+      callAnswer("codemode", { code: `return await tools.ulvestuen__swarm__board__run(${JSON.stringify(cancel)})` }), "Finished.",
+    ],
+  }, context);
   const client = await server.client(person, context);
-  for (const mode of ["decline", "approve", "auto"] as const) {
-    const allow = mode !== "decline";
-    const coordinator = mode === "auto" ? automatic : reviewed;
+  for (const scenario of ["decline", "approve", "auto", "stop", "abort"]) {
+    const allow = scenario !== "decline";
+    const stop = scenario === "stop" || scenario === "abort";
+    const coordinator = stop ? stopper : scenario === "auto" ? automatic : reviewed;
+    rmSync(join(bin, "codex-check.release"), { force: true });
     const session = await server.host.root(async (ctx) => {
       const things = await ctx.get(Things, {});
       const made = await makeWorkspace(things, SessionWorkspace, {
@@ -123,7 +154,7 @@ esac
       try {
         await withTicks(feed, "send")!.submit({ parts: ["Go"], whenBusy: "steer", requestId: uuidv7() }, ctx);
         // Without review nobody answers a card here, so a run that raised one would never finish.
-        while (mode !== "auto") {
+        while (scenario === "decline" || scenario === "approve") {
           const revision = inbox.revision.value;
           const [request] = (await inbox.actionablePage({ limit: 1 }, ctx)).rows;
           if (request) {
@@ -138,13 +169,38 @@ esac
           await until(inbox.revision, (now) => now !== revision, within("approval request", ctx));
         }
       } finally { await watching.stop(); }
+      const boards = await ctx.get(ThingsList, { workspace: session, kind: Board.name, from: "" });
+      if (allow) {
+        const row = (await until(boards.list, (x) => !!x.rows.length, within("board", ctx))).rows[0]!;
+        const board = await ctx.get(Board.contract, { workspace: session, thing: idOf(Board, row)! });
+        const live = await until(board.live!, (s) => s.workers.some((w) => w.transcript.includes(stop ? "Waiting to be cancelled" : "Checking files")) &&
+          (!stop || s.workers.some((w) => w.transcript.includes("Tool: bash"))), within("live transcript", ctx));
+        assert.equal(live.phase, "running");
+        assert.equal(board.advance, undefined);
+        assert.equal(board.requestStop, undefined);
+        assert.doesNotMatch(JSON.stringify(live), /private diagnostics|sleep 20|worktree only|injected/);
+        if (scenario === "abort") {
+          await withTicks(feed, "stop")!.abort(ctx);
+          const interrupted = await until(board.live!, (s) => s.phase === "incomplete", within("abort", ctx));
+          assert.ok(interrupted.workers.every((w) => w.stopped && w.endedAt));
+          return;
+        }
+        if (stop) {
+          await board.stop!({}, ctx);
+          await assert.rejects(board.direct!({ text: "@stall no" }, ctx));
+        } else {
+          assert.match(live.workers.find((w) => w.name === "builder")!.transcript, /Tool: write/);
+          await assert.rejects(board.direct!({ text: "@nobody hello" }, ctx));
+          await board.direct!({ text: "@check verify again $(touch injected)" }, ctx);
+          writeFileSync(join(bin, "codex-check.release"), "");
+        }
+      }
       const answer = (await until(withTicks(feed, "read")!.view, (now) =>
         (now as ConversationView | null)?.entries.some((e) => e.kind === "pi.assistant" &&
           JSON.stringify(e.model).includes("Finished.")) ?? false, within("coordinator answer", ctx))) as ConversationView;
       assert.deepEqual((await inbox.actionablePage({ limit: 1 }, ctx)).rows, []);
       const result = JSON.stringify(answer.entries.find((e) => e.kind === "pi.tool-result")?.model);
-      assert.match(result, allow ? /Reviewed\./ : /declined/);
-      const boards = await ctx.get(ThingsList, { workspace: session, kind: Board.name, from: "" });
+      assert.match(result, stop ? /stopped/ : allow ? /Reviewed\./ : /declined/);
       const found = (await until(boards.list, () => true, ctx)).rows;
       assert.equal(found.length, allow ? 1 : 0);
       if (!allow) {
@@ -153,9 +209,28 @@ esac
       }
       const board = await ctx.get(Board.contract, { workspace: session, thing: idOf(Board, found[0]!)! });
       const { log, plan: stored } = await board.readBoard!({}, ctx);
+      const live = await until(board.live!, () => true, ctx);
+      assert.ok(live.endedAt && live.startedAt && live.endedAt >= live.startedAt);
+      await assert.rejects(board.direct!({ text: "@all again" }, ctx));
+      if (stop) {
+        assert.equal(live.phase, "stopped");
+        assert.ok(live.workers.every((w) => w.stopped && w.endedAt));
+        assert.equal(log.filter((e) => e.status === "skipped").length, 3);
+        assert.equal(existsSync(join(bin, "pi-never.stdin")), false);
+        assert.equal(existsSync(join(bin, "codex-stall.survived")), false);
+        assert.equal(existsSync(join(folder, "survived")), false);
+        for (const path of [join(bin, "codex-stall.pid"), join(folder, "slow.pid")]) {
+          const pid = Number(readFileSync(path, "utf8"));
+          assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+        }
+        return;
+      }
+      assert.equal(live.mode, "tui");
+      assert.equal(live.phase, "incomplete");
+      assert.equal(live.workers.find((w) => w.name === "check")!.through, 1);
       assert.deepEqual(stored, plan);
       assert.deepEqual(log.map((e) => `${e.who}:${e.status}`), [
-        "builder:running", "builder:done", "check:running", "check:done", "reviewer:running", "reviewer:done",
+        "builder:running", "builder:done", "check:running", "check:done", "check:running", "check:done", "reviewer:running", "reviewer:done",
         "notes:running", "notes:done", "proof:running", "proof:done", "last:running", "last:blocked",
         "skip:skipped", "broken:running", "broken:failed", "coordinator:note",
       ]);
@@ -163,6 +238,8 @@ esac
       assert.equal(file("codex-check.cwd"), log[0]!.folder);
       assert.equal(file("pi-notes.cwd"), realpathSync(folder));
       assert.match(file("codex-check.stdin"), /Draft ready for review/);
+      assert.match(file("codex-check.stdin"), /verify again/);
+      assert.match(file("codex-check.stdin"), /codex finished/);
       assert.match(file("codex-check.stdin"), /\$\(touch injected\)/);
       assert.equal(existsSync(join(log[0]!.folder!, "injected")), false);
       assert.match(file("pi-notes.stdin"), /Reviewed\./);

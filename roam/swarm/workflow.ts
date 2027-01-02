@@ -1,13 +1,21 @@
 // Pure orchestration. The Roam adapter supplies the operations, including Git and CLI workers
 // on the *session's* machine, not the plugin server.
 import { validateHarness } from "./cli.ts";
-import type { Event, Plan, Worker } from "./contract.ts";
+import type { Event, Live, Plan, Step, Worker } from "./contract.ts";
 
 export type Checkout = { folder: string; branch: string };
 export type Report = { status: "done" | "blocked"; text: string };
+type Snapshot = Pick<Live, "phase" | "messages">;
+export type Control = {
+  current: () => Snapshot;
+  changed: () => Promise<void>;
+  step: (step: Step) => Promise<Snapshot>;
+};
+export type Turn = { previous?: Event; messages: Live["messages"]; through: number };
 export type Operations = {
+  control?: Control;
   checkout: (worker: Worker) => Promise<Checkout>;
-  spawn: (worker: Worker, inputs: Event[], checkout?: Checkout) => Promise<Report>;
+  spawn: (worker: Worker, inputs: Event[], checkout: Checkout | undefined, turn: Turn) => Promise<Report>;
   record: (event: Event) => Promise<void>;
 };
 
@@ -71,37 +79,81 @@ export async function schedule(plan: Plan, ops: Operations) {
   const results = new Map<string, Event>();
   const limit = plan.maxActive ?? 2;
 
-  async function run(w: Worker, inputs: Event[]) {
+  const { control } = ops;
+  const through = new Map<string, number>();
+  const stopped = () => control && control.current().phase !== "running";
+  const pending = (name: string, messages: Live["messages"]) =>
+    messages.slice(through.get(name) ?? 0).filter((m) => m.targets.includes(name));
+
+  async function run(w: Worker, inputs: Event[], turn: Turn): Promise<Event> {
     const who = w.name;
+    const cancelled = { who, status: "skipped" as const, text: "Swarm stopped." };
     const failed = inputs.filter((e) => e.status !== "done");
-    if (failed.length) return { who, status: "skipped" as const, text: `Not completed: ${failed.map((e) => e.who).join(", ")}` };
+    if (failed.length) return { who, status: "skipped", text: `Not completed: ${failed.map((e) => e.who).join(", ")}` };
+    const state = await control?.step({ kind: "start", name: who, through: turn.through });
+    if (state && state.phase !== "running") return cancelled;
     let checkout: Checkout | undefined;
     try {
-      if (w.workspace === "worktree") checkout = await ops.checkout(w);
-      else if (w.workspace?.startsWith("@")) {
-        const from = results.get(w.workspace.slice(1))!;
+      if (w.workspace === "worktree") {
+        const { folder, branch } = turn.previous ?? {};
+        // A lost checkout is never grounds for falling back to the coordinator's folder.
+        if (turn.previous && (!folder || !branch)) throw new Error("No checkout to resume.");
+        checkout = folder && branch ? { folder, branch } : await ops.checkout(w);
+      } else if (w.workspace?.startsWith("@")) {
+        const from = inputs.find((e) => e.who === w.workspace!.slice(1))!;
         if (!from.folder || !from.branch) throw new Error("Missing predecessor checkout.");
         checkout = { folder: from.folder, branch: from.branch };
       }
-      await ops.record({ who, status: "running", text: w.brief, ...checkout });
-      return { who, ...checkout, ...await ops.spawn(w, inputs, checkout) };
+      if (stopped()) return { ...cancelled, ...checkout };
+      await ops.record({ who, status: "running", text: turn.messages.at(-1)?.text ?? w.brief, ...checkout });
+      if (stopped()) return { ...cancelled, ...checkout };
+      const report = await ops.spawn(w, inputs, checkout, turn);
+      return { who, ...checkout, ...report };
     } catch (error) {
+      if (stopped()) return { ...cancelled, ...checkout };
       const text = error instanceof Error ? error.message : String(error);
-      return { who, ...checkout, status: "failed" as const, text: text.slice(0, 2000) };
+      return { who, ...checkout, status: "failed", text: text.slice(0, 2000) };
+    } finally {
+      await control?.step({ kind: "end", name: who });
     }
   }
 
-  // Pick up newly ready children immediately; no global barrier between unrelated branches.
-  while (queue.size || active.size) {
+  // Wake only addressed workers. A turn queued before a dependency finishes runs before the handoff;
+  // never replay work already handed off (it may have side effects). Apply the same locks on every turn.
+  for (;;) {
+    const messages = control?.current().messages ?? [];
+    const changed = control?.changed();
+    for (const w of plan.workers) {
+      if (!active.has(w) && pending(w.name, messages).length) queue.add(w);
+    }
+    if (stopped()) {
+      await Promise.all(active.values());
+      for (const w of queue) {
+        const event = { who: w.name, status: "skipped" as const, text: "Swarm stopped." };
+        await ops.record(event);
+        results.set(w.name, event);
+      }
+      await control!.step({ kind: "finish", seen: messages.length, complete: false });
+      break;
+    }
+    if (!queue.size && !active.size) {
+      const complete = [...results.values()].every((e) => e.status === "done");
+      const final = await control?.step({ kind: "finish", seen: messages.length, complete });
+      if (final?.phase === "running") continue; // a message arrived between reading the queue and closing
+      break;
+    }
     for (const w of queue) {
       if (active.size >= limit) break;
       const deps = w.after ?? [];
-      if (!deps.every((name) => results.has(name))) continue;
+      if (!deps.every((name) => results.has(name)) || [...queue].some((q) => deps.includes(q.name))) continue;
       // Readers can share a checkout; serialize writers with readers and other writers on that checkout.
       if ([...active.keys()].some((other) => paths.get(w.name) === paths.get(other.name) &&
         (w.access !== "read" || other.access !== "read"))) continue;
       queue.delete(w);
-      const started = run(w, deps.map((name) => results.get(name)!)).then(async (event) => {
+      const turn = { previous: results.get(w.name), through: messages.length, messages: pending(w.name, messages) };
+      results.delete(w.name);
+      through.set(w.name, messages.length);
+      const started = run(w, deps.map((name) => results.get(name)!), turn).then(async (event) => {
         await ops.record(event);
         results.set(w.name, event);
         active.delete(w);
@@ -109,7 +161,9 @@ export async function schedule(plan: Plan, ops: Operations) {
       active.set(w, started);
     }
     if (!active.size) throw new Error("No runnable workers.");
-    await Promise.race(active.values());
+    const waiting = [...active.values()];
+    if (changed) waiting.push(changed);
+    await Promise.race(waiting);
   }
   return plan.workers.map((w) => results.get(w.name)!);
 }
